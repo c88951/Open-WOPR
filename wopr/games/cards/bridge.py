@@ -25,14 +25,14 @@ Each hand: bid for tricks, then play.
 Bidding: BID <number> <suit> (e.g., BID 3 HEARTS) or PASS
 Suits: CLUBS, DIAMONDS, HEARTS, SPADES, NO TRUMP
 
-Playing: PLAY <number> to play card at position
+Playing: Enter the card number alone, for example 3.
 
 Scoring simplified:
-  Making contract: tricks × 30
+  Making contract: bid level × 30
   Overtricks: tricks × 10
   Undertricks: -50 each
 
-Commands: BID, PASS, PLAY, HAND, QUIT
+Commands: BID, PASS, HELP, QUIT
 """
 
     SUITS_ORDER = ["♣", "♦", "♥", "♠", "NT"]
@@ -135,7 +135,7 @@ Commands: BID, PASS, PLAY, HAND, QUIT
                     await self.output(f"CURRENT BID: {current_bid[0]} {current_bid[1]}\n")
                 else:
                     await self.output("CURRENT BID: NONE\n")
-                await self.output("YOUR BID (e.g., '2 HEARTS' or 'PASS'): ")
+                await self.output("YOUR BID (e.g., BID 2 HEARTS or PASS): ")
                 cmd = (await self._input()).strip().upper()
 
                 if cmd in {"QUIT", "Q"}:

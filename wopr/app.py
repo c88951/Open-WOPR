@@ -8,14 +8,48 @@ from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
+from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
 from .config import APP_TITLE, WOPRConfig
+from .core import GameState
+from .game_help import HELP_HINT, RETURN_HINT, Guide
 from .session import Session
 from .ui.terminal import TerminalStyle
 from .ui.widgets import StatusBar
 
 DEBUG_LOG = Path(gettempdir()) / "wopr_debug.log"
+
+
+class InstructionsScreen(ModalScreen):
+    """Scrollable game instructions with a fixed way back to the original prompt."""
+
+    BINDINGS = (
+        Binding("enter", "dismiss", show=False),
+        Binding("ctrl+q", "app.quit", show=False),
+        Binding("ctrl+c", "app.quit", show=False),
+    )
+    DEFAULT_CSS = """
+    #instructions { height: 1fr; }
+    #instructions Static { padding: 0 2; }
+    #return-hint { dock: bottom; padding: 0 1; text-style: bold; }
+    """
+
+    def __init__(self, game: str, guide: Guide, prompt: str):
+        super().__init__()
+        self.game = game
+        self.guide = guide
+        self.prompt = prompt
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="instructions"):
+            yield Static(f"{self.game}  /  GAME INSTRUCTIONS\n", classes="terminal-header")
+            yield Static(self.guide.goal + "\n", markup=False)
+            yield Static(f"CURRENT PROMPT   {self.prompt.strip()}\n", markup=False, classes="terminal-bright")
+            for command, description in self.guide.commands:
+                yield Static(f"{command}   {description}", markup=False)
+            yield Static("\n" + self.guide.leave)
+        yield Static(RETURN_HINT + "    PGUP / PGDN  SCROLL", id="return-hint", classes="terminal-bright")
 
 
 class WOPRApp(App):
@@ -80,6 +114,9 @@ class WOPRApp(App):
             Input(id="command-input", classes="terminal-input"),
             id="input-container"
         )
+        hint = Static("  " + HELP_HINT, id="game-hint", classes="terminal-bright")
+        hint.display = False
+        yield hint
         yield StatusBar(id="status-bar")
 
     def on_mount(self) -> None:
@@ -122,19 +159,6 @@ class WOPRApp(App):
                 f.write(f"[{timestamp}] {msg}\n")
                 f.flush()
 
-    def _do_focus(self, widget: Input) -> None:
-        """Helper to focus input widget - called via set_timer."""
-        # Skip if already focused
-        if widget.has_focus:
-            self._debug_log("_do_focus: already focused")
-            return
-
-        self._debug_log(f"_do_focus: id={widget.id}, current_focus={self.focused}")
-
-        # Use set_focus which is more reliable
-        self.set_focus(widget)
-        self._debug_log(f"  after set_focus: app.focused={self.focused}")
-
     async def _get_input(self) -> str:
         """Wait for user input.
 
@@ -143,6 +167,12 @@ class WOPRApp(App):
         stale events from interfering with subsequent input calls.
         """
         self._debug_log("_get_input START")
+        if self.session.active_help:
+            screen = InstructionsScreen(
+                self.session.state.context.current_game, self.session.active_help, self._output_buffer[-1]
+            )
+            await self.push_screen(screen, wait_for_dismiss=True)
+            return ""
 
         # Clear any previous state FIRST
         self._pending_input = None
@@ -150,23 +180,21 @@ class WOPRApp(App):
 
         # Get and prepare input widget
         input_widget = self.query_one("#command-input", Input)
+        hint = self.query_one("#game-hint", Static)
+        hint.display = self.session.state.state == GameState.PLAYING
         input_widget.value = ""
+        # Let Textual focus this prompt without timers firing over help or after exit.
+        input_widget.focus()
         self._debug_log(f"Input widget ready, current focus={self.focused}")
 
         # Create fresh event for this input
         self._pending_input = asyncio.Event()
         self._debug_log("Event created")
 
-        # Schedule focus with a longer delay to ensure any pending scroll operations
-        # have completed. scroll_end() in _output() can steal focus.
-        # Use multiple attempts to ensure focus is acquired.
-        self.set_timer(0.1, lambda: self._do_focus(input_widget))
-        self.set_timer(0.2, lambda: self._do_focus(input_widget))
-        self._debug_log("Focus timer scheduled")
-
         # Wait for input submission
         self._debug_log("Waiting for input...")
         await self._pending_input.wait()
+        hint.display = False
         self._debug_log(f"Input received: '{self._input_value}'")
 
         # Store result and clear event IMMEDIATELY

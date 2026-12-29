@@ -3,5 +3,5 @@
 A graphical and terminal game inspired by WarGames (1983).
 """
 
-__version__ = "1.0.2"
+__version__ = "1.0.3"
 __author__ = "Corey (@c88951)"

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from .config import SOUNDS_DIR, WOPRConfig
 from .core import AudioManager, GameState, VoiceSynthesizer, WOPRStateMachine
+from .game_help import GUIDES, Guide
 from .narrative import NarrativeSequences
 from .narrative.login import LoginResult
 
@@ -27,6 +28,7 @@ class Session:
         self.output, self.read, self.clear, self.title = output, read, clear, title
         self.plot = plot
         self.replay = replay
+        self.active_help: Guide | None = None
         self.config = config or WOPRConfig.load()
         self.state = WOPRStateMachine()
         self.skip_intro = skip_intro or self.config.gameplay.skip_intro
@@ -116,9 +118,18 @@ class Session:
             await self.output("PLEASE ANSWER YES OR NO.\n")
 
     async def game_input(self):
-        answer = await self.read()
-        await self.output(answer + "\n")
-        return answer
+        # Keep the game suspended at its original read, even inside a bet,
+        # bid or confirmation. Neither HELP nor the return key is a move.
+        while True:
+            answer = await self.read()
+            if answer.strip().upper() != "HELP":
+                await self.output(answer + "\n")
+                return answer
+            self.active_help = GUIDES[self.state.context.current_game]
+            try:
+                await self.read()
+            finally:
+                self.active_help = None
 
     async def play(self, name):
         from .games.board import Checkers, ChessGame, TicTacToe, TicTacToeLearning

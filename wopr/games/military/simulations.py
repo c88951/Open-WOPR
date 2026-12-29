@@ -91,8 +91,8 @@ class MilitarySimulation(BaseGame):
         distance = 10  # nautical miles
 
         actions = {
-            "1": ("CLIMB", "Gain altitude and energy"),
-            "2": ("DIVE", "Trade altitude for speed"),
+            "1": ("CLIMB", "Gain altitude and spend energy"),
+            "2": ("DIVE", "Trade altitude for energy"),
             "3": ("TURN", "Turn to engage"),
             "4": ("FIRE", "Fire missile"),
             "5": ("EVADE", "Defensive maneuver"),
@@ -453,7 +453,7 @@ class MilitarySimulation(BaseGame):
                     reserves -= amount
                     fronts[front] = min(100, fronts[front] + amount // 5)
                     await self.output(f"REINFORCED {front}\n")
-                except:
+                except ValueError:
                     pass
 
             # Enemy counterattacks

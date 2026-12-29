@@ -18,11 +18,11 @@ Navigate from START (S) to EXIT (E).
 You are represented by @.
 
 Commands:
-  N or W - Move North (up)
-  S or X - Move South (down)
-  E or D - Move East (right)
-  W or A - Move West (left)
-  Q      - Quit
+  UP    or N / W - Move north
+  DOWN  or S / X - Move south
+  RIGHT or E / D - Move east
+  LEFT  or A     - Move west
+  Q              - Quit
 
 Walls are represented by █
 """
@@ -133,7 +133,7 @@ Walls are represented by █
                 await self.output(f"\n*** MAZE COMPLETED IN {self._moves} MOVES ***\n")
                 return {"result": GameResult.WIN, "moves": self._moves}
 
-            await self.output("\nMOVE (N/S/E/W or Q): ")
+            await self.output("\nMOVE (UP/DOWN/LEFT/RIGHT or Q): ")
             cmd = (await self._input()).strip().upper()
 
             if cmd in {"Q", "QUIT"}:

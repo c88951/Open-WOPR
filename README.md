@@ -133,7 +133,13 @@ Displays classified system documentation with a hint about the backdoor.
 ```
 Shows available commands, shortcuts, and tips.
 
-### Help Commands
+### Inside any game
+
+When the bottom bar says **TYPE HELP FOR GAME INSTRUCTIONS**, type `HELP` and press Enter. The instructions show what to type and how to leave that game. Press **Enter** again to return to the same question. Opening help never plays a move or answers a confirmation.
+
+For example, you play White in chess. Find **e** along the bottom of the board and **2** along the side. To move that pawn two squares on your first turn, type `e2e4` and press Enter. You can also use chess notation such as `Nf3`.
+
+### Game selection help commands
 - `help` or `HELP`
 - `?`
 - `hint`

@@ -16,19 +16,6 @@ from wopr.games.military.thermonuclear_war.game import GlobalThermonuclearWar, s
 from wopr.window import Window
 
 
-@pytest.fixture
-def screen(monkeypatch):
-    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
-    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
-    pg.display.init()
-    pg.font.init()
-    try:
-        assert pg.display.get_driver() == "dummy"
-        yield
-    finally:
-        pg.quit()
-
-
 def key(code, char="", mod=0):
     return pg.event.Event(pg.KEYDOWN, key=code, unicode=char, mod=mod)
 

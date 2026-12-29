@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import pygame as pg
 
 from .config import MAPS_DIR
+from .game_help import RETURN_HINT, Guide
 
 SIZE = (1280, 800)
 GLASS = (3, 10, 15)
@@ -144,10 +145,30 @@ class Display:
         self.label(status, 1035, 30, color, 16, "right")
         self.label(datetime.now(timezone.utc).strftime("%H:%M:%S UTC"), 1240, 30, ICE, 16, "right")
 
-    def footer(self, hint):
+    def footer(self, hint="", *, action=None):
         pg.draw.line(self.screen, RULE, (38, 754), (1242, 754))
-        self.label(hint, 40, 776, FAINT, 15)
+        if action:
+            self.label(action, 40, 776, AMBER, 17)
+        if hint:
+            self.label(hint, 392 if action else 40, 776, FAINT, 15)
         self.label("F11  FULL SCREEN     CTRL+Q  EXIT", 1240, 776, FAINT, 15, "right")
+
+    def draw_help(self, game: str, guide: Guide, prompt: str):
+        self.screen.fill(GLASS)
+        self.header(game, "GAME INSTRUCTIONS", AMBER)
+        self.label(guide.goal, 68, 111, ICE, 22)
+        self.label("COMMAND", 68, 185, FAINT, 17)
+        self.label("HOW TO PLAY", 356, 185, FAINT, 17)
+        pg.draw.line(self.screen, RULE, (68, 207), (1212, 207))
+        for index, (command, description) in enumerate(guide.commands):
+            y = 245 + index * 49
+            self.label(command, 68, y, AMBER, 21)
+            self.label(description, 356, y, MINT, 20)
+        pg.draw.line(self.screen, RULE, (68, 600), (1212, 600))
+        self.label(guide.leave, 68, 639, ICE, 19)
+        self.label("CURRENT PROMPT", 68, 706, FAINT, 17)
+        self.label(prompt.strip(), 277, 706, MINT, 19)
+        self.footer(action=RETURN_HINT)
 
     def draw_title(self, now):
         self.screen.blit(self.title, (0, 0))

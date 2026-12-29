@@ -9,6 +9,7 @@ import pygame as pg
 from .config import APP_TITLE
 from .core.state import GameState
 from .display import AMBER, FAINT, GLASS, MINT, RULE, SIZE, Display
+from .game_help import HELP_HINT
 from .session import Session
 
 
@@ -103,9 +104,12 @@ class Window:
         else:
             self.pending.set_result(line)
         self.entry = ""
+        if self.session.active_help or (line.upper() == "HELP" and self.session.state.state == GameState.PLAYING):
+            # Keep the map/list and scroll position exactly as they were.
+            return
         self.offset = 0
         if self.plot:
-            self.expanded = line.upper().split(" ", 1)[0] in {"LIST", "HELP", "HINT", "STATUS"}
+            self.expanded = line.upper().split(" ", 1)[0] in {"LIST", "HINT", "STATUS"}
         if self.session.audio:
             self.session.audio.play("terminal_beep")
 
@@ -115,6 +119,8 @@ class Window:
             return False
         if event.type in (pg.KEYDOWN, pg.WINDOWRESIZED, pg.WINDOWEXPOSED, pg.MOUSEWHEEL):
             self.dirty = True
+        if self.session.active_help and event.type == pg.MOUSEWHEEL:
+            return True
         if event.type == pg.WINDOWRESIZED and not self.fullscreen:
             self.window_size = self.screen.get_size()
         if event.type == pg.MOUSEWHEEL:
@@ -131,6 +137,8 @@ class Window:
             self.set_mode(False)
         elif key in (pg.K_RETURN, pg.K_KP_ENTER):
             self.submit()
+        elif self.session.active_help:
+            return True
         elif key == pg.K_PAGEUP:
             self.scroll(12)
         elif key == pg.K_PAGEDOWN:
@@ -152,6 +160,9 @@ class Window:
 
     def render(self, now):
         view = self.display
+        if self.session.active_help:
+            view.draw_help(self.session.state.context.current_game, self.session.active_help, self.lines[-1])
+            return view.finish()
         if self.on_title:
             view.draw_title(now)
             return view.finish()
@@ -186,7 +197,9 @@ class Window:
         end = max(0, len(lines) - self.offset)
         # Preserve the spacing of the original boards and multi-card hands.
         size = 22
-        if game in ("CHESS", "CHECKERS"):
+        if game == "CHECKERS":
+            size = 13
+        elif game == "CHESS":
             size = 15
         elif game in ("BRIDGE", "HEARTS", "GIN RUMMY"):
             size = 13
@@ -224,7 +237,8 @@ class Window:
             hint = "LIST  GAMES     HELP  COMMANDS     QUIT  DISCONNECT"
         else:
             hint = "PGUP / PGDN  SCROLL     END  LIVE"
-        view.footer(hint)
+        waiting_in_game = state == GameState.PLAYING and self.pending is not None
+        view.footer(hint, action=HELP_HINT if waiting_in_game else None)
         return view.finish()
 
     def present(self, now):

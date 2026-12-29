@@ -24,7 +24,7 @@ Avoid taking hearts (1 point each) and Queen of Spades (13 points).
 Or "shoot the moon" - take all hearts and the Queen for 0 points
 while opponents get 26 each!
 
-Pass 3 cards to another player each hand (except every 4th hand).
+Play starts immediately after the deal.
 2 of Clubs leads the first trick. Must follow suit if possible.
 Hearts can't be led until "broken" (played when unable to follow).
 

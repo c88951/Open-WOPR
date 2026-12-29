@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "wopr"
-version = "1.0.0"
-description = "A faithful Python recreation of the WOPR computer from WarGames (1983)"
+version = "1.0.2"
+description = "Open WOPR, a graphical and terminal game inspired by WarGames (1983)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 authors = [
-    { name = "WOPR Project" }
+    { name = "Corey (@c88951)" }
 ]
 keywords = ["wargames", "wopr", "terminal", "game", "retro"]
 classifiers = [
@@ -28,35 +28,38 @@ classifiers = [
 
 dependencies = [
     "textual>=0.50.0",
+    "pygame-ce>=2.5.3,<3",
     "rich>=13.0.0",
     "python-chess>=1.10",
-    "pyttsx3>=2.90",
+    "pyttsx3>=2.90; sys_platform != 'darwin'",
     "drawille>=0.2.0",
+    "windows-curses>=2.3; sys_platform == 'win32'",
     "tomli>=2.0.0; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
 audio = [
-    "pygame>=2.0.0",
+    "pygame-ce>=2.5.3,<3",
 ]
 audio-alt = [
     "simpleaudio>=1.0.4",
 ]
 dev = [
     "pytest>=7.0",
-    "pytest-asyncio>=0.21",
+    "pytest-asyncio>=0.24",
 ]
 
 [project.scripts]
 wopr = "wopr.__main__:main"
 
 [project.urls]
-Homepage = "https://github.com/c88951/WOPR"
-Repository = "https://github.com/c88951/WOPR"
+Homepage = "https://github.com/c88951/Open-WOPR"
+Repository = "https://github.com/c88951/Open-WOPR"
 
 [tool.hatch.build.targets.wheel]
 packages = ["wopr"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]

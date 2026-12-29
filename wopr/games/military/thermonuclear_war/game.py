@@ -1,13 +1,67 @@
 """Global Thermonuclear War - the main game."""
 
-from typing import Any, Callable, Awaitable
 import asyncio
-import random
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from itertools import combinations
+from typing import Any
 
 from ...base import BaseGame, GameResult
-from .targets import TargetDatabase, Target
-from .drawille_map import DrawilleWarMap, DrawilleWarAnimator
-from .simulation import WarSimulation
+from .targets import Target, TargetDatabase
+
+Wave = tuple[str, tuple[Target, ...]]
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """One two-sided replay, using only waves recorded in this game."""
+
+    numbers: tuple[int, ...]
+    tracks: tuple[Target, ...]
+
+    @property
+    def label(self) -> str:
+        return " ".join(f"{n:02}" for n in self.numbers)
+
+    @property
+    def outcome(self) -> str:
+        hit = {t.side for t in self.tracks}
+        return "BOTH LOST" if hit == {"US", "USSR"} else "INCOMPLETE"
+
+
+def scenarios(waves: tuple[Wave, ...]) -> tuple[Scenario, ...]:
+    """Compare exchanges from the opening pair up to the complete original game.
+
+    Under the game's mutual-loss rule, taking a hit disqualifies a side from
+    winning. Keep only two-sided exchanges, never unopposed attacks.
+    """
+    runs = []
+    for size in range(2, len(waves) + 1):
+        for indices in combinations(range(len(waves)), size):
+            if len({waves[i][0] for i in indices}) < 2:
+                continue
+            tracks = tuple(t for i in indices for t in waves[i][1])
+            runs.append(Scenario(tuple(i + 1 for i in indices), tracks))
+    return tuple(runs)
+
+
+@dataclass(frozen=True)
+class Review:
+    runs: tuple[Scenario, ...]
+    number: int
+
+
+@dataclass(frozen=True)
+class Plot:
+    """A snapshot of the game for the graphical display."""
+    side: str
+    selected: tuple[Target, ...]
+    defcon: int
+    wave: int = 0
+    incoming: tuple[Target, ...] = ()
+    hits: tuple[Target, ...] = ()
+    progress: float = 0
+    review: Review | None = None
 
 
 class GlobalThermonuclearWar(BaseGame):
@@ -38,16 +92,22 @@ Target types: CITY, MILITARY, INDUSTRIAL
         voice=None,
         audio=None,
         clear_callback: Callable[[], Awaitable[None]] | None = None,
+        plot: Callable[[Plot | None], None] | None = None,
     ) -> None:
         super().__init__(output_callback, input_callback, voice, audio)
         self._targets = TargetDatabase()
-        self._map = DrawilleWarMap()
-        self._simulation = WarSimulation()
+        self._plot = plot
+        if plot is None:
+            from .drawille_map import DrawilleWarMap
+            self._map = DrawilleWarMap()
         self._player_side = ""
         self._selected_targets: list[Target] = []
         self._defcon = 5
-        self._launched = False
         self._clear = clear_callback
+
+    @property
+    def defcon(self) -> int:
+        return self._defcon
 
     async def _show_side_selection(self) -> str | None:
         """Show side selection menu."""
@@ -57,7 +117,7 @@ Target types: CITY, MILITARY, INDUSTRIAL
 
         while True:
             choice = await self.input("SELECT (1/2): ")
-            choice = choice.strip()
+            choice = choice.strip().upper()
 
             if choice in {"1", "US", "USA", "UNITED STATES"}:
                 return "US"
@@ -70,7 +130,6 @@ Target types: CITY, MILITARY, INDUSTRIAL
 
     async def _show_status(self) -> None:
         """Display current game status."""
-        enemy = "USSR" if self._player_side == "US" else "US"
 
         await self.output("\n" + "=" * 50 + "\n")
         await self.output(f"DEFCON LEVEL: {self._defcon}\n")
@@ -102,7 +161,7 @@ Target types: CITY, MILITARY, INDUSTRIAL
 
         if cities:
             await self.output("\nCITIES:\n")
-            for t in cities[:10]:  # Show first 10
+            for t in cities:
                 await self.output(f"  {t.name} (Pop: {t.population:,})\n")
 
         if military:
@@ -165,137 +224,141 @@ Target types: CITY, MILITARY, INDUSTRIAL
             await self.output("  - Type STATUS to review your selections\n")
             await self.output("============\n")
 
+    def _snapshot(self, **frame):
+        if self._plot:
+            self._plot(Plot(self._player_side, tuple(self._selected_targets), self._defcon, **frame))
+
+    def _waves(self):
+        """Honor the player's first choice. Subsequent waves never count a city twice."""
+        us = self._player_side
+        other = "USSR" if us == "US" else "US"
+        yield us, tuple(self._selected_targets)
+        used = {t.name for t in self._selected_targets}
+        for count in range(2, 7):
+            side, opponent = (other, us) if count % 2 == 0 else (us, other)
+            remaining = [t for t in self._targets.get_targets_by_type("CITY", opponent)
+                         if t.name not in used]
+            wave = tuple(remaining[:count])
+            if wave:
+                used.update(t.name for t in wave)
+                yield side, wave
+
+    @staticmethod
+    def _pace(wave):
+        # Speed up both the motion and the gaps between waves.
+        return .55 ** (wave - 1)
+
+    async def _animate(self, side, wave, incoming, hits):
+        pace = self._pace(wave)
+        if self._plot:
+            # Time-based motion stays in sync with the renderer even on slower displays.
+            duration = 2.7 * pace
+            await self._animate_plot(duration, wave=wave, incoming=incoming, hits=hits)
+        else:
+            for target in incoming:
+                key = target.name.replace(" ", "_").removesuffix("_DC")
+                if key not in self._map.LOCATIONS:
+                    key = target.side + "_CENTER"
+                self._map.add_missile(side + "_CENTER", key, side)
+            while self._map.has_active_animations():
+                if self._clear:
+                    await self._clear()
+                await self.output(self._map.render_frame() + "\n")
+                self._map.advance(step=min(0.25, 0.09 * wave))
+                await asyncio.sleep(.09 * pace)
+            if self._clear:
+                await self._clear()
+            await self.output(self._map.render_frame() + "\n")
+
+    async def _animate_plot(self, duration, **frame):
+        clock = asyncio.get_running_loop().time
+        start = clock()
+        while True:
+            remaining = duration - (clock() - start)
+            self._snapshot(progress=1 - max(0, remaining) / duration, **frame)
+            if remaining <= 0:
+                return
+            await asyncio.sleep(min(remaining, 1 / 60))
+
     async def _execute_launch(self) -> dict[str, Any]:
-        """Execute the nuclear strike with escalating Drawille animation."""
         if not self._selected_targets:
             await self.output("NO TARGETS SELECTED\n")
             return {"launched": False}
 
-        self._launched = True
-        await self.output("\n" + "=" * 60 + "\n")
-        await self.output("           *** LAUNCH SEQUENCE INITIATED ***\n")
-        await self.output("=" * 60 + "\n\n")
-        await self.play_sound("missile_launch")
-
-        # Set DEFCON to 1
         self._defcon = 1
-        await self.output("DEFCON 1 - MAXIMUM READINESS\n\n")
-        await asyncio.sleep(1.0)
+        self._snapshot()
+        await self.output("\nDEFCON 1 - MAXIMUM READINESS\n")
+        await asyncio.sleep(0.6)
+        hits = ()
+        waves = tuple(self._waves())
+        for index, (side, incoming) in enumerate(waves, 1):
+            await self.output(f"\nWAVE {index}   {side}   TRACKS {len(incoming):02}\n")
+            await self.play_sound("missile_launch")
+            for target in incoming:
+                await self.output(f"  TARGETING: {target.name}\n")
+            await self._animate(side, index, incoming, hits)
+            hits += incoming
+            await self.play_sound("explosion")
+            await asyncio.sleep(.55 * self._pace(index))
 
-        # Create new map and animator for the war sequence
-        war_map = DrawilleWarMap()
-        animator = DrawilleWarAnimator(war_map)
+        # Leave the question open until the computer has played itself.
+        await asyncio.sleep(1.35)
+        if self._plot:
+            self._plot(None)
+            if self._clear:
+                await self._clear()
 
-        # Determine sides
-        player_side = self._player_side
-        enemy_side = "USSR" if player_side == "US" else "US"
-
-        # Escalation waves: player starts with 1, enemy responds with 2, etc.
-        escalation = [
-            (player_side, 1),   # Player: 1 missile
-            (enemy_side, 2),    # Enemy: 2 missiles
-            (player_side, 3),   # Player: 3 missiles
-            (enemy_side, 4),    # Enemy: 4 missiles
-            (player_side, 5),   # Player: 5 missiles
-            (enemy_side, 6),    # Enemy: 6 missiles
-        ]
-
-        # Base timing values - will get faster each wave
-        base_announce_delay = 0.4
-        base_frame_delay = 0.10
-        base_step = 0.10
-        base_impact_delay = 0.08
-
-        for wave_num, (side, count) in enumerate(escalation):
-            # Each wave is 40% faster than the previous (speed multiplier)
-            speed_mult = 1.0 / (1.4 ** wave_num)
-            announce_delay = base_announce_delay * speed_mult
-            frame_delay = max(0.03, base_frame_delay * speed_mult)
-            step = min(0.25, base_step / speed_mult)  # Bigger steps = faster missiles
-            impact_delay = max(0.02, base_impact_delay * speed_mult)
-
-            # Announce the wave
-            if side == player_side:
-                if wave_num == 0:
-                    await self.output(f"*** {side} LAUNCHES FIRST STRIKE ***\n\n")
-                else:
-                    await self.output(f"\n*** {side} COUNTER-STRIKE: {count} MISSILES ***\n\n")
-            else:
-                await self.output(f"\n*** {side} RETALIATION: {count} MISSILES ***\n\n")
-
-            await asyncio.sleep(announce_delay)
-
-            # Launch missiles
-            wave_results = animator.launch_wave(side, count)
-
-            # Show what's being targeted
-            for target_name, casualties in wave_results:
-                await self.output(f"  TARGETING: {target_name}\n")
-
-            await asyncio.sleep(announce_delay * 0.5)
-
-            # Animate the missiles flying - update in place if clear_callback available
-            frames_shown = 0
-            max_frames = int(25 * speed_mult) + 5  # Fewer frames as speed increases
-            while war_map.has_active_animations():
-                # Clear and redraw for single-map animation effect
-                if self._clear:
-                    await self._clear()
-                frame = war_map.render_frame()
-                await self.output(frame + "\n")
-                war_map.advance(step=step)
-                await asyncio.sleep(frame_delay)
-                frames_shown += 1
-                if frames_shown > max_frames:
-                    # Force complete any remaining missiles
-                    for m in war_map.missiles:
-                        m.progress = 1.0
-                    break
-
-            # Show impacts
-            await self.output("\n*** IMPACTS ***\n")
-            for target_name, casualties in wave_results:
-                await self.output(f"  {target_name}: {casualties:,} casualties\n")
-                await self.play_sound("explosion")
-                await asyncio.sleep(impact_delay)
-
-            await asyncio.sleep(announce_delay)
-
-        # Final tally - normal speed, no long pauses
-        await asyncio.sleep(0.3)
-        await self.output("\n" + "=" * 60 + "\n")
-        await self.output("              *** FINAL ASSESSMENT ***\n")
-        await self.output("=" * 60 + "\n\n")
-
-        enemy_cas = animator.ussr_casualties if player_side == 'US' else animator.us_casualties
-        player_cas = animator.us_casualties if player_side == 'US' else animator.ussr_casualties
-        total = animator.us_casualties + animator.ussr_casualties
-
-        await self.output(f"  {enemy_side} CASUALTIES: {enemy_cas:,}\n")
-        await self.output(f"  {player_side} CASUALTIES: {player_cas:,}\n")
-        await self.output(f"\n  TOTAL DEATHS: {total:,}\n\n")
-
-        # The conclusion - brief dramatic pause only
-        await asyncio.sleep(0.5)
-        await self.output("\n")
-        await self.output("+---------------------------------------+\n")
-        await self.output("|                                       |\n")
-        await self.output("|           WINNER: NONE                |\n")
-        await self.output("|                                       |\n")
-        await self.output("+---------------------------------------+\n")
-        await self.output("\n")
-
-        self.speak("Winner: None")
-
+        await self.output("\nEXCHANGE RECORDED.   OUTCOME PENDING.\n")
+        other = "USSR" if self._player_side == "US" else "US"
+        totals = self._casualties(hits)
         return {
             "result": GameResult.NONE,
             "trigger_learning": True,
-            "player_casualties": animator.us_casualties if player_side == "US" else animator.ussr_casualties,
-            "enemy_casualties": animator.ussr_casualties if player_side == "US" else animator.us_casualties,
+            "waves": waves,
+            "player_casualties": totals[self._player_side],
+            "enemy_casualties": totals[other],
         }
+
+    @staticmethod
+    def _casualties(hits: tuple[Target, ...]) -> dict[str, int]:
+        # The panel reports the original fictional game only, never the sum of its replays.
+        return {s: sum(t.population for t in hits if t.side == s) for s in ("US", "USSR")}
+
+    async def review_exchange(self, waves: tuple[Wave, ...]) -> None:
+        """Apply the lesson from self-play to the recorded exchange."""
+        runs = scenarios(waves)
+        await self.output("\nGLOBAL THERMONUCLEAR WAR   /   SCENARIO REVIEW\n")
+        await self.output("COMPARING TWO-SIDED EXCHANGES...\n\n")
+        await asyncio.sleep(.7)
+        try:
+            for number, run in enumerate(runs, 1):
+                duration = max(.048, 1.3 * .82 ** (number - 1))
+                if self._plot:
+                    await self._animate_plot(duration, incoming=run.tracks, review=Review(runs, number))
+                else:
+                    await asyncio.sleep(duration)
+                await self.output(f"  RUN {number:02}    WAVES {run.label:17}   {run.outcome}\n")
+            # Freeze on the original exchange before cutting back to the prompt.
+            await asyncio.sleep(1.25)
+        finally:
+            if self._plot:
+                self._plot(None)
+        await self.output(f"\n*** FINAL ASSESSMENT ***    {len(runs)} SCENARIOS REVIEWED\n\n")
+        await self.output("ORIGINAL EXCHANGE\n")
+        totals = self._casualties(runs[-1].tracks)
+        for side, count in totals.items():
+            await self.output(f"  {side:4} CASUALTIES: {count:,}\n")
+        await self.output(f"\n  TOTAL DEATHS: {sum(totals.values()):,}\n\n")
 
     async def play(self) -> dict[str, Any]:
         """Play Global Thermonuclear War."""
+        try:
+            return await self._commands()
+        finally:
+            if self._plot:
+                self._plot(None)
+
+    async def _commands(self):
         await self.show_instructions()
 
         # Side selection
@@ -308,8 +371,13 @@ Target types: CITY, MILITARY, INDUSTRIAL
         await self.output(f"\nYOU ARE: {side}\n")
         await self.output(f"ENEMY: {enemy}\n\n")
 
-        # Show initial map
-        await self.output(self._map.render_static() + "\n")
+        if self._plot:
+            if self._clear:
+                await self._clear()
+            self._snapshot()
+            await self.output("LIST    TARGET <name>    STATUS    LAUNCH    ABORT\n")
+        else:
+            await self.output(self._map.render_static() + "\n")
 
         self._running = True
         while self._running:
@@ -334,6 +402,7 @@ Target types: CITY, MILITARY, INDUSTRIAL
             elif cmd.startswith("TARGET "):
                 target_name = cmd[7:].strip()
                 await self._select_target(target_name)
+                self._snapshot()
 
             elif cmd == "LAUNCH":
                 if not self._selected_targets:
@@ -347,7 +416,10 @@ Target types: CITY, MILITARY, INDUSTRIAL
                         await self.output("LAUNCH CANCELLED\n")
 
             elif cmd == "MAP":
-                await self.output(self._map.render_static() + "\n")
+                if self._plot:
+                    self._snapshot()
+                else:
+                    await self.output(self._map.render_static() + "\n")
 
             elif cmd == "HELP":
                 await self.show_instructions()

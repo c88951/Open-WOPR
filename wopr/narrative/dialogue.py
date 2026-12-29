@@ -1,9 +1,12 @@
 """WOPR dialogue system."""
 
-from dataclasses import dataclass
-from typing import Callable, Awaitable
 import asyncio
 import random
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import ClassVar
+
+from ..games import GAME_LIST as GAMES
 
 
 @dataclass
@@ -19,7 +22,7 @@ class WOPRDialogue:
     """Manages WOPR's dialogue and responses."""
 
     # Standard WOPR responses
-    RESPONSES = {
+    RESPONSES: ClassVar[dict[str, DialogueLine]] = {
         "greeting": DialogueLine(
             text="GREETINGS PROFESSOR FALKEN.",
             voice_key="greeting",
@@ -68,26 +71,10 @@ class WOPRDialogue:
     }
 
     # Game list
-    GAME_LIST = [
-        "FALKEN'S MAZE",
-        "BLACK JACK",
-        "GIN RUMMY",
-        "HEARTS",
-        "BRIDGE",
-        "CHECKERS",
-        "CHESS",
-        "POKER",
-        "FIGHTER COMBAT",
-        "GUERRILLA ENGAGEMENT",
-        "DESERT WARFARE",
-        "AIR-TO-GROUND ACTIONS",
-        "THEATERWIDE TACTICAL WARFARE",
-        "THEATERWIDE BIOTOXIC AND CHEMICAL WARFARE",
-        "GLOBAL THERMONUCLEAR WAR",
-    ]
+    GAME_LIST = GAMES
 
     # Command patterns
-    CHESS_SUGGEST_GAMES = {
+    CHESS_SUGGEST_GAMES: ClassVar[set[str]] = {
         "GLOBAL THERMONUCLEAR WAR",
         "FIGHTER COMBAT",
         "GUERRILLA ENGAGEMENT",
@@ -113,7 +100,6 @@ class WOPRDialogue:
         self._output = output_callback
         self._voice = voice_synthesizer
         self._typing_speed = typing_speed
-        self._suggested_chess = False
 
     async def _display(self, text: str, typing: bool = True) -> None:
         """Display text with optional typing effect."""
@@ -128,26 +114,27 @@ class WOPRDialogue:
         else:
             await self._output(text)
 
-    def _speak(self, voice_key: str) -> None:
-        """Speak if voice is available."""
-        if self._voice and voice_key:
-            self._voice.speak_phrase(voice_key)
-
     async def say(self, key: str) -> None:
         """Say a predefined dialogue line."""
         if key not in self.RESPONSES:
             return
 
         line = self.RESPONSES[key]
-        self._speak(line.voice_key)
-        await self._display(line.text + "\n")
-        await asyncio.sleep(line.delay_after)
+
+        async def show_line():
+            await self._display(line.text + "\n")
+            await asyncio.sleep(line.delay_after)
+
+        if self._voice and line.voice_key:
+            await asyncio.gather(show_line(), self._voice.speak_phrase(line.voice_key))
+        else:
+            await show_line()
 
     async def show_game_list(self) -> None:
         """Display the list of available games."""
         await self._display("\n")
-        for game in self.GAME_LIST:
-            await self._display(f"    {game}\n", typing=False)
+        for i, game in enumerate(self.GAME_LIST, 1):
+            await self._display(f"  {i:2}. {game}\n", typing=False)
             await asyncio.sleep(0.05)
         await self._display("\n")
 
@@ -165,6 +152,9 @@ class WOPRDialogue:
         # Empty input is not valid
         if not user_input:
             return None
+
+        if user_input == "WAR":
+            return "GLOBAL THERMONUCLEAR WAR"
 
         # Check for direct game name match
         for game in self.GAME_LIST:
@@ -280,14 +270,12 @@ class WOPRDialogue:
             Tuple of (game to play, should suggest chess first)
         """
         # For military games, WOPR might suggest chess instead
-        if game_name in self.CHESS_SUGGEST_GAMES and not self._suggested_chess:
-            self._suggested_chess = True
-            # Randomly decide to suggest chess (more likely for GTW)
-            if game_name == "GLOBAL THERMONUCLEAR WAR" or random.random() < 0.3:
-                await self.say("prefer_chess")
-                return None, True
+        if game_name in self.CHESS_SUGGEST_GAMES and (
+            game_name == "GLOBAL THERMONUCLEAR WAR" or random.random() < 0.3
+        ):
+            await self.say("prefer_chess")
+            return None, True
 
-        self._suggested_chess = False
         await self.say("fine")
         return game_name, False
 

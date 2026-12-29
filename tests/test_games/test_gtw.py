@@ -1,10 +1,11 @@
 """Tests for Global Thermonuclear War."""
 
 import pytest
+
 from wopr.games.military.thermonuclear_war.game import GlobalThermonuclearWar
-from wopr.games.military.thermonuclear_war.targets import TargetDatabase, Target
-from wopr.games.military.thermonuclear_war.simulation import WarSimulation
 from wopr.games.military.thermonuclear_war.map import WorldMap
+from wopr.games.military.thermonuclear_war.simulation import WarSimulation
+from wopr.games.military.thermonuclear_war.targets import Target, TargetDatabase
 
 
 class MockIO:
@@ -171,6 +172,7 @@ async def test_gtw_side_selection():
     result = await game.play()
 
     output = io.get_output()
+    assert not result["trigger_learning"]
     assert "UNITED STATES" in output
 
 
@@ -188,6 +190,7 @@ async def test_gtw_target_selection():
     result = await game.play()
 
     output = io.get_output()
+    assert not result["trigger_learning"]
     assert "TARGET ACQUIRED" in output or "MOSCOW" in output
 
 
@@ -204,13 +207,14 @@ async def test_gtw_list_targets():
     result = await game.play()
 
     output = io.get_output()
+    assert not result["trigger_learning"]
     assert "TARGETS" in output
     assert "MOSCOW" in output or "CITY" in output
 
 
 @pytest.mark.asyncio
 async def test_gtw_launch_sequence():
-    """Test launch sequence leads to WINNER: NONE."""
+    """The exchange records the moves and defers the verdict until after self-play."""
     io = MockIO([
         "1",              # Select US
         "TARGET MOSCOW",  # Select target
@@ -222,5 +226,8 @@ async def test_gtw_launch_sequence():
     result = await game.play()
 
     output = io.get_output()
-    assert "WINNER: NONE" in output
+    assert "OUTCOME PENDING" in output
+    assert "WINNER: NONE" not in output
+    assert "FINAL ASSESSMENT" not in output
+    assert result["waves"][0][1][0].name == "MOSCOW"
     assert result["trigger_learning"] is True

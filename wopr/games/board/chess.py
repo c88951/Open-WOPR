@@ -1,7 +1,10 @@
 """Chess game for WOPR using python-chess."""
 
-from typing import Any
+from __future__ import annotations
+
 import asyncio
+from time import monotonic
+from typing import Any, ClassVar
 
 from ..base import BaseGame, GameResult
 
@@ -31,13 +34,13 @@ Commands: QUIT, RESIGN, BOARD, HELP
 """
 
     # Unicode chess pieces
-    PIECES = {
+    PIECES: ClassVar[dict[str, str]] = {
         "K": "♔", "Q": "♕", "R": "♖", "B": "♗", "N": "♘", "P": "♙",
         "k": "♚", "q": "♛", "r": "♜", "b": "♝", "n": "♞", "p": "♟",
     }
 
     # ASCII pieces for compatibility
-    ASCII_PIECES = {
+    ASCII_PIECES: ClassVar[dict[str, str]] = {
         "K": "K", "Q": "Q", "R": "R", "B": "B", "N": "N", "P": "P",
         "k": "k", "q": "q", "r": "r", "b": "b", "n": "n", "p": "p",
     }
@@ -53,6 +56,11 @@ Commands: QUIT, RESIGN, BOARD, HELP
         self._difficulty = max(1, min(5, difficulty))
         self._board = None
         self._use_unicode = True
+        self.invalid_move = False
+
+    @property
+    def position(self):
+        return self._board
 
     def _render_board(self) -> str:
         """Render the chess board as ASCII with larger cells."""
@@ -120,7 +128,7 @@ Commands: QUIT, RESIGN, BOARD, HELP
         def evaluate_board(board: chess.Board) -> int:
             """Simple board evaluation."""
             if board.is_checkmate():
-                return -99999 if board.turn else 99999
+                return 99999 if board.turn == chess.WHITE else -99999
             if board.is_stalemate() or board.is_insufficient_material():
                 return 0
 
@@ -135,8 +143,12 @@ Commands: QUIT, RESIGN, BOARD, HELP
                         score += value
             return score
 
+        deadline = monotonic() + .5 * self._difficulty
+
         def minimax(board: chess.Board, depth: int, alpha: int, beta: int, maximizing: bool) -> int:
             """Minimax with alpha-beta pruning."""
+            if monotonic() >= deadline:
+                raise TimeoutError
             if depth == 0 or board.is_game_over():
                 return evaluate_board(board)
 
@@ -163,21 +175,26 @@ Commands: QUIT, RESIGN, BOARD, HELP
                         break
                 return min_eval
 
-        # Search depth based on difficulty
-        depth = self._difficulty + 1
-
-        best_move = None
-        best_score = -999999
-
-        for move in self._board.legal_moves:
-            self._board.push(move)
-            score = minimax(self._board, depth, -999999, 999999, False)
-            self._board.pop()
-
-            if score > best_score:
-                best_score = score
-                best_move = move
-
+        # Only the main thread touches the live position. Keep the last completed
+        # search so that complex positions and closing the window have bounded waits.
+        board = self._board.copy()
+        best_move = next(iter(board.legal_moves), None)
+        for depth in range(self._difficulty + 2):
+            best_score = -999999
+            candidate = best_move
+            for move in board.legal_moves:
+                board.push(move)
+                try:
+                    score = minimax(board, depth, best_score, 999999, False)
+                except TimeoutError:
+                    return best_move
+                board.pop()
+                if score == 99999:
+                    return move
+                if score > best_score:
+                    best_score = score
+                    candidate = move
+            best_move = candidate
         return best_move
 
     async def play(self) -> dict[str, Any]:
@@ -206,6 +223,7 @@ Commands: QUIT, RESIGN, BOARD, HELP
             if self._board.turn == chess.WHITE:
                 await self.output("YOUR MOVE: ")
                 move_str = await self._input()
+                self.invalid_move = False
 
                 cmd = move_str.strip().upper()
                 if cmd in {"QUIT", "Q"}:
@@ -232,11 +250,12 @@ Commands: QUIT, RESIGN, BOARD, HELP
                             move = chess.Move.from_uci(move_str.lower())
                             if move not in self._board.legal_moves:
                                 raise ValueError()
-                        except:
+                        except ValueError:
                             move = self._board.parse_san(move_str)
 
                     self._board.push(move)
-                except Exception:
+                except ValueError:
+                    self.invalid_move = True
                     await self.output("ILLEGAL MOVE\n")
                     continue
 
@@ -245,7 +264,8 @@ Commands: QUIT, RESIGN, BOARD, HELP
                 await self.output("WOPR IS THINKING...\n")
                 await asyncio.sleep(0.5)
 
-                move = self._get_wopr_move()
+                # Leave the main thread free to service the window during search.
+                move = await asyncio.to_thread(self._get_wopr_move)
                 if move:
                     self._board.push(move)
                     await self.output(f"WOPR PLAYS: {move.uci()}\n")

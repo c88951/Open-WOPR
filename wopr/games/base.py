@@ -1,9 +1,10 @@
 """Base game class for all WOPR games."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Callable, Awaitable, Any
 from enum import Enum, auto
+from typing import Any, ClassVar
 
 
 class GameResult(Enum):
@@ -69,10 +70,10 @@ class BaseGame(ABC):
         if self._audio:
             self._audio.play_async(sound_name)
 
-    def speak(self, text: str) -> None:
+    async def speak(self, text: str) -> None:
         """Speak text using voice synthesis."""
         if self._voice:
-            self._voice.speak(text)
+            await self._voice.speak(text)
 
     async def show_instructions(self) -> None:
         """Display game instructions."""
@@ -86,7 +87,6 @@ class BaseGame(ABC):
         Returns:
             Dictionary with game results and any extra data
         """
-        pass
 
     async def quit(self) -> GameOutcome:
         """Handle quitting the game."""
@@ -97,8 +97,8 @@ class BaseGame(ABC):
 class CardGame(BaseGame):
     """Base class for card games."""
 
-    SUITS = ["♠", "♥", "♦", "♣"]
-    RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"]
+    SUITS: ClassVar[list[str]] = ["♠", "♥", "♦", "♣"]
+    RANKS: ClassVar[list[str]] = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"]
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)

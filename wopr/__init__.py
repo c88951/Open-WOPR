@@ -1,7 +1,7 @@
-"""WOPR - War Operation Plan Response.
+"""Open WOPR - War Operation Plan Response.
 
-A faithful Python recreation of the WOPR computer from WarGames (1983).
+A graphical and terminal game inspired by WarGames (1983).
 """
 
-__version__ = "1.0.0"
-__author__ = "WOPR Project"
+__version__ = "1.0.2"
+__author__ = "Corey (@c88951)"

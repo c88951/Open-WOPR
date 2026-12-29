@@ -1,11 +1,11 @@
 """Custom Textual widgets for WOPR."""
 
-from textual.app import ComposeResult
-from textual.widgets import Static, Input
-from textual.reactive import reactive
-from textual.message import Message
-from textual import events
 import asyncio
+
+from textual import events
+from textual.message import Message
+from textual.reactive import reactive
+from textual.widgets import Input, Static
 
 
 class TypingText(Static):
@@ -16,7 +16,6 @@ class TypingText(Static):
 
     class TypingComplete(Message):
         """Message sent when typing animation completes."""
-        pass
 
     def __init__(
         self,
@@ -165,8 +164,8 @@ class StatusBar(Static):
 
     def _render_status(self) -> str:
         """Render the status bar content."""
-        from datetime import datetime
-        current_time = datetime.utcnow().strftime("%H:%M:%S")
+        from datetime import datetime, timezone
+        current_time = datetime.now(timezone.utc).strftime("%H:%M:%S")
         defcon_display = "█ " * (6 - self.defcon) + "░ " * (self.defcon - 1)
         return f"  STATUS: {self.status}     DEFCON: {defcon_display}[{self.defcon}]     TIME: {current_time} UTC"
 

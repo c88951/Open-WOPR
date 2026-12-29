@@ -1,8 +1,8 @@
 """Gin Rummy card game."""
 
-from typing import Any
 import random
 from collections import defaultdict
+from typing import Any
 
 from ..base import CardGame, GameResult
 
@@ -70,7 +70,7 @@ Face cards = 10 points, Aces = 1, others = face value
         used = set()
 
         # Find sets (3-4 of same rank)
-        for rank, cards in by_rank.items():
+        for cards in by_rank.values():
             if len(cards) >= 3:
                 meld = cards[:min(4, len(cards))]
                 melds.append(meld)
@@ -78,7 +78,7 @@ Face cards = 10 points, Aces = 1, others = face value
                     used.add(card)
 
         # Find runs (3+ consecutive same suit)
-        for suit, cards in by_suit.items():
+        for cards in by_suit.values():
             available = [c for c in cards if c not in used]
             available.sort(key=lambda c: self._rank_index(c[0]))
 
@@ -130,7 +130,6 @@ Face cards = 10 points, Aces = 1, others = face value
         take_discard = False
         if discard_top:
             test_hand = self._wopr_hand + [discard_top]
-            current_deadwood = self._deadwood_value(self._wopr_hand)
             # Estimate improvement
             _, new_deadwood = self._find_melds(test_hand)
             if len(new_deadwood) < len(self._find_melds(self._wopr_hand)[1]):
@@ -179,7 +178,8 @@ Face cards = 10 points, Aces = 1, others = face value
             while not game_over and len(self._deck) > 2:
                 if player_turn:
                     # Show state
-                    await self.output(f"\nDISCARD: [{self._card_str(self._discard_pile[-1])}]\n")
+                    top = self._card_str(self._discard_pile[-1]) if self._discard_pile else "EMPTY"
+                    await self.output(f"\nDISCARD: [{top}]\n")
                     await self.output(f"YOUR HAND ({self._deadwood_value(self._player_hand)} deadwood):\n")
                     await self.output(self._render_hand(self._player_hand) + "\n")
 
@@ -221,7 +221,7 @@ Face cards = 10 points, Aces = 1, others = face value
                                 self._discard_pile.append(card)
                                 await self.output(f"DISCARDED: [{self._card_str(card)}]\n")
                                 player_turn = False
-                        except:
+                        except (ValueError, IndexError):
                             await self.output("INVALID DISCARD\n")
 
                     elif cmd in {"KNOCK", "GIN"}:

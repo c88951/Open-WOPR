@@ -1,8 +1,9 @@
 """Login handler for WOPR."""
 
-from typing import Callable, Awaitable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import Enum, auto
+from typing import ClassVar
 
 
 class LoginResult(Enum):
@@ -25,10 +26,10 @@ class LoginHandler:
     """Handles user login/authentication for WOPR."""
 
     # Valid backdoor passwords
-    BACKDOOR_NAMES = {"joshua", "Joshua", "JOSHUA"}
+    BACKDOOR_NAMES: ClassVar[set[str]] = {"joshua", "Joshua", "JOSHUA"}
 
     # Help commands
-    HELP_COMMANDS = {"help", "HELP", "?", "hint", "HINT"}
+    HELP_COMMANDS: ClassVar[set[str]] = {"help", "HELP", "?", "hint", "HINT"}
 
     # Messages
     MSG_INVALID = "IDENTIFICATION NOT RECOGNIZED"
@@ -81,11 +82,6 @@ class LoginHandler:
         if self._output:
             await self._output(text)
 
-    def _speak(self, phrase_key: str) -> None:
-        """Speak a phrase if voice is available."""
-        if self._voice:
-            self._voice.speak_phrase(phrase_key)
-
     def validate(self, username: str) -> LoginAttempt:
         """Validate a login attempt.
 
@@ -134,7 +130,8 @@ class LoginHandler:
         if attempt.result == LoginResult.BACKDOOR:
             # Successful backdoor access
             await self._display(f"\n{attempt.message}\n\n")
-            self._speak("greeting")
+            if self._voice:
+                await self._voice.speak_phrase("greeting")
         elif attempt.result == LoginResult.HELP:
             # Display help
             await self._display(attempt.message)

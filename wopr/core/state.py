@@ -1,8 +1,9 @@
 """State machine for WOPR application flow."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Callable, Any
+from typing import Any, ClassVar
 
 
 class GameState(Enum):
@@ -18,6 +19,7 @@ class GameState(Enum):
     PLAYING = auto()
     GAME_OVER = auto()
     LEARNING = auto()  # Tic-tac-toe learning sequence
+    SCENARIOS = auto()  # Review the exchange after self-play
     WISDOM = auto()  # "A strange game..." finale
     EXIT = auto()
 
@@ -42,7 +44,7 @@ class WOPRStateMachine:
     """State machine managing application flow."""
 
     # Valid state transitions
-    TRANSITIONS: dict[GameState, set[GameState]] = {
+    TRANSITIONS: ClassVar[dict[GameState, set[GameState]]] = {
         GameState.STARTUP: {GameState.DIAL_UP, GameState.GAME_LIST},  # skip_intro support
         GameState.DIAL_UP: {GameState.CONNECTED},
         GameState.CONNECTED: {GameState.LOGIN},
@@ -53,7 +55,8 @@ class WOPRStateMachine:
         GameState.GAME_SELECT: {GameState.PLAYING, GameState.GAME_LIST},
         GameState.PLAYING: {GameState.GAME_OVER, GameState.GAME_LIST, GameState.LEARNING},
         GameState.GAME_OVER: {GameState.GAME_LIST, GameState.LEARNING},
-        GameState.LEARNING: {GameState.WISDOM},
+        GameState.LEARNING: {GameState.SCENARIOS},
+        GameState.SCENARIOS: {GameState.WISDOM},
         GameState.WISDOM: {GameState.GAME_LIST, GameState.EXIT},
         GameState.EXIT: set(),
     }

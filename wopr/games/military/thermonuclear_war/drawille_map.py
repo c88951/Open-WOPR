@@ -1,8 +1,10 @@
 """ASCII world map with Drawille missile trajectory overlays."""
 
-from drawille import Canvas
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
+from typing import ClassVar
+
+from drawille import Canvas
 
 
 @dataclass
@@ -94,7 +96,7 @@ class DrawilleWarMap:
     # Key locations in PIXEL coordinates (for Drawille)
     # Y values offset by Y_OFFSET to leave room for arcs above
     # Positioned on the map: x = ascii_col * 2, y = (ascii_row * 4) + Y_OFFSET
-    LOCATIONS = {
+    LOCATIONS: ClassVar[dict[str, tuple[int, int]]] = {
         # USA (left side of map)
         "WASHINGTON": (44, 52),    # col 22, row 5 + offset
         "NEW_YORK": (52, 48),      # col 26, row 4 + offset
@@ -117,7 +119,7 @@ class DrawilleWarMap:
     }
 
     # ASCII World Map - 78 chars wide x 24 lines
-    ASCII_MAP = [
+    ASCII_MAP: ClassVar[list[str]] = [
         "                                                                              ",
         "          . _..::__:  ,-\"-\"._               ,_._._          _,_             ",
         "  _.___ _ _<_>`!(._`.`-.    /        _._     `_ ,_/  '  '-._.---.-.___        ",
@@ -240,7 +242,7 @@ class DrawilleWarMap:
         # Get the Drawille frame as lines
         # Note: canvas.frame() starts from the minimum y with content, not y=0
         # We need to track this offset to align the overlay correctly
-        drawille_frame = canvas.frame()
+        drawille_frame = canvas.frame(min_x=0)
         drawille_lines = drawille_frame.split('\n')
         min_y_char = max(0, min_y_pixel // 4)  # Starting char row of drawille content
 
@@ -335,7 +337,7 @@ class DrawilleWarAnimator:
     """Manages the escalating war animation."""
 
     # Casualty estimates by city
-    CASUALTIES = {
+    CASUALTIES: ClassVar[dict[str, int]] = {
         "WASHINGTON": 850_000,
         "NEW_YORK": 8_200_000,
         "LOS_ANGELES": 4_000_000,
@@ -348,8 +350,8 @@ class DrawilleWarAnimator:
         "NOVOSIBIRSK": 1_400_000,
     }
 
-    US_TARGETS = ["WASHINGTON", "NEW_YORK", "LOS_ANGELES", "CHICAGO", "SEATTLE"]
-    USSR_TARGETS = ["MOSCOW", "LENINGRAD", "KIEV", "VLADIVOSTOK", "NOVOSIBIRSK"]
+    US_TARGETS = ("WASHINGTON", "NEW_YORK", "LOS_ANGELES", "CHICAGO", "SEATTLE")
+    USSR_TARGETS = ("MOSCOW", "LENINGRAD", "KIEV", "VLADIVOSTOK", "NOVOSIBIRSK")
 
     def __init__(self, war_map: DrawilleWarMap):
         self.map = war_map

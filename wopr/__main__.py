@@ -1,22 +1,28 @@
-"""Entry point for WOPR: python3 -m wopr"""
+"""Entry point for Open WOPR: python3 -m wopr"""
 
 import argparse
+import os
 import sys
 
 from . import __version__
+from .config import APP_NAME, APP_TITLE
 
 
 def main() -> int:
     """Main entry point."""
     parser = argparse.ArgumentParser(
         prog="wopr",
-        description="WOPR - War Operation Plan Response. A faithful recreation of the WarGames (1983) supercomputer.",
+        description=f"{APP_TITLE}. A retro game inspired by WarGames (1983).",
     )
+
+    display = parser.add_mutually_exclusive_group()
+    display.add_argument("--terminal", action="store_true", help="Use the original text interface")
+    display.add_argument("--fullscreen", action="store_true", help="Open the display full screen")
 
     parser.add_argument(
         "--version",
         action="version",
-        version=f"WOPR {__version__}",
+        version=f"{APP_NAME} {__version__}",
     )
 
     parser.add_argument(
@@ -58,10 +64,14 @@ def main() -> int:
 
     args = parser.parse_args()
 
-    # Run the application
-    from .app import run_app
-
+    os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
     try:
+        if args.terminal:
+            from .app import run_app
+            options = {}
+        else:
+            from .window import run_app
+            options = {"fullscreen": args.fullscreen}
         run_app(
             skip_intro=args.skip_intro,
             no_sound=args.no_sound,
@@ -69,6 +79,7 @@ def main() -> int:
             fast_mode=args.fast,
             start_game=args.game,
             debug=args.debug,
+            **options,
         )
         return 0
     except KeyboardInterrupt:
@@ -78,6 +89,8 @@ def main() -> int:
         if args.debug:
             raise
         print(f"\nERROR: {e}", file=sys.stderr)
+        if not args.terminal:
+            print("For text mode, run wopr --terminal.", file=sys.stderr)
         return 1
 
 

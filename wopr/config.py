@@ -1,10 +1,9 @@
 """Configuration management for WOPR."""
 
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
-import sys
-import os
 
 # tomllib is Python 3.11+, use tomli as fallback
 if sys.version_info >= (3, 11):
@@ -80,7 +79,7 @@ class WOPRConfig:
                 gameplay=GameplayConfig(**data.get("gameplay", {})),
                 accessibility=AccessibilityConfig(**data.get("accessibility", {})),
             )
-        except Exception:
+        except (OSError, ValueError, TypeError, RecursionError):
             return cls()
 
     def save(self, config_path: Path | None = None) -> None:
@@ -140,8 +139,8 @@ COLOR_SCHEMES = {
 
 
 # Application constants
-APP_NAME = "WOPR"
-APP_TITLE = "WOPR - WAR OPERATION PLAN RESPONSE"
+APP_NAME = "Open WOPR"
+APP_TITLE = f"{APP_NAME} - War Operation Plan Response"
 APP_SUBTITLE = "NORAD COMPUTER SYSTEM"
 
 # Paths

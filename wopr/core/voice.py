@@ -1,16 +1,21 @@
 """Text-to-speech voice synthesis for WOPR."""
 
-from typing import Callable
-import threading
-import queue
+import asyncio
+import logging
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
+from typing import ClassVar
+
+log = logging.getLogger(__name__)
 
 
 class VoiceSynthesizer:
     """Cross-platform text-to-speech wrapper."""
 
     # Key phrases that WOPR speaks
-    PHRASES = {
-        "greeting": "Greetings Professor Falken.",
+    PHRASES: ClassVar[dict[str, str]] = {
+        "greeting": "Greetings, Professor Falken.",
         "play_game": "Shall we play a game?",
         "prefer_chess": "Wouldn't you prefer a good game of chess?",
         "strange_game": "A strange game.",
@@ -24,91 +29,72 @@ class VoiceSynthesizer:
     def __init__(self, enabled: bool = True, rate: int = 140) -> None:
         self._enabled = enabled
         self._rate = rate
+        self._mac = sys.platform == "darwin"
+        self._lock = asyncio.Lock()
         self._engine = None
-        self._queue: queue.Queue[str | None] = queue.Queue()
-        self._thread: threading.Thread | None = None
-        self._running = False
-        self._initialized = False
+        self._worker = None
 
-        if enabled:
-            self._init_engine()
-
-    def _init_engine(self) -> None:
-        """Initialize the TTS engine."""
+    async def _say_mac(self, text: str) -> None:
+        # Native say owns its Cocoa event loop and exits after the utterance.
+        process = await asyncio.create_subprocess_exec(
+            "/usr/bin/say", "-v", "Fred", "-r", str(self._rate), text,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
         try:
+            _, error = await process.communicate()
+        finally:
+            if process.returncode is None:
+                with suppress(ProcessLookupError):
+                    process.kill()
+                await process.wait()
+        if process.returncode:
+            raise RuntimeError(error.decode(errors="replace").strip() or f"say exited {process.returncode}")
+
+    def _say_system(self, text: str) -> None:
+        # Create and drive the OS speech engine on the same dedicated thread.
+        if self._engine is None:
             import pyttsx3
+
             self._engine = pyttsx3.init()
-            self._engine.setProperty("rate", self._rate)
+        self._engine.setProperty("rate", self._rate)
+        self._engine.say(text)
+        self._engine.runAndWait()
 
-            # Try to select a more robotic voice
-            voices = self._engine.getProperty("voices")
-            if voices:
-                # Prefer male voices for WOPR's character
-                for voice in voices:
-                    if "male" in voice.name.lower():
-                        self._engine.setProperty("voice", voice.id)
-                        break
-
-            self._initialized = True
-        except Exception:
-            self._enabled = False
-            self._initialized = False
-
-    def _worker(self) -> None:
-        """Background worker for speech synthesis."""
-        while self._running:
+    async def speak(self, text: str) -> None:
+        """Finish the current line before starting the next, without blocking the UI."""
+        async with self._lock:
+            if not self._enabled:
+                return
             try:
-                text = self._queue.get(timeout=0.1)
-                if text is None:
-                    break
-                if self._engine and self._enabled:
-                    self._engine.say(text)
-                    self._engine.runAndWait()
-            except queue.Empty:
-                continue
-            except Exception:
-                continue
+                if self._mac:
+                    playback = self._say_mac(text)
+                else:
+                    if self._worker is None:
+                        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wopr-voice")
+                    playback = asyncio.get_running_loop().run_in_executor(self._worker, self._say_system, text)
+                await asyncio.wait_for(playback, timeout=20)
+            except (OSError, RuntimeError, ImportError, ValueError, asyncio.TimeoutError) as exc:
+                # Speech is optional. Keep the text path playable and expose the failure.
+                self._enabled = False
+                log.warning("WOPR speech disabled for this session (%r)", exc)
 
-    def start(self) -> None:
-        """Start the voice synthesis worker thread."""
-        if not self._enabled or not self._initialized:
-            return
-
-        self._running = True
-        self._thread = threading.Thread(target=self._worker, daemon=True)
-        self._thread.start()
+    async def speak_phrase(self, phrase_key: str) -> None:
+        if phrase_key in self.PHRASES:
+            await self.speak(self.PHRASES[phrase_key])
 
     def stop(self) -> None:
-        """Stop the voice synthesis worker thread."""
-        self._running = False
-        self._queue.put(None)  # Signal to stop
-        if self._thread:
-            self._thread.join(timeout=1.0)
-
-    def speak(self, text: str) -> None:
-        """Queue text for speech synthesis."""
-        if self._enabled and self._initialized:
-            self._queue.put(text)
-
-    def speak_phrase(self, phrase_key: str) -> None:
-        """Speak a predefined phrase by key."""
-        if phrase_key in self.PHRASES:
-            self.speak(self.PHRASES[phrase_key])
+        if self._worker:
+            self._worker.shutdown(wait=False, cancel_futures=True)
+            self._worker = None
 
     @property
     def enabled(self) -> bool:
-        """Whether voice synthesis is enabled."""
-        return self._enabled and self._initialized
+        return self._enabled
 
     @enabled.setter
     def enabled(self, value: bool) -> None:
-        """Enable or disable voice synthesis."""
         self._enabled = value
-        if value and not self._initialized:
-            self._init_engine()
 
     def set_rate(self, rate: int) -> None:
-        """Set speech rate in words per minute."""
         self._rate = rate
-        if self._engine:
-            self._engine.setProperty("rate", rate)

@@ -1,10 +1,23 @@
 """Tic-Tac-Toe game - critical for WOPR's learning sequence."""
 
-from typing import Callable, Awaitable, Any
 import asyncio
 import random
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from functools import cache
+from typing import Any
 
 from ..base import BaseGame, GameResult
+
+LINES = ((0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8),
+         (0, 4, 8), (2, 4, 6))
+
+
+def outcome(board: str) -> str | None:
+    for a, b, c in LINES:
+        if board[a] == board[b] == board[c] != " ":
+            return board[a]
+    return None if " " in board else "DRAW"
 
 
 class TicTacToe(BaseGame):
@@ -48,27 +61,7 @@ Win by getting three in a row horizontally, vertically, or diagonally.
 
     def _check_winner(self) -> str | None:
         """Check if there's a winner. Returns 'X', 'O', 'DRAW', or None."""
-        # Check rows
-        for row in self._board:
-            if row[0] == row[1] == row[2] != " ":
-                return row[0]
-
-        # Check columns
-        for col in range(3):
-            if self._board[0][col] == self._board[1][col] == self._board[2][col] != " ":
-                return self._board[0][col]
-
-        # Check diagonals
-        if self._board[0][0] == self._board[1][1] == self._board[2][2] != " ":
-            return self._board[0][0]
-        if self._board[0][2] == self._board[1][1] == self._board[2][0] != " ":
-            return self._board[0][2]
-
-        # Check for draw
-        if all(self._board[r][c] != " " for r in range(3) for c in range(3)):
-            return "DRAW"
-
-        return None
+        return outcome("".join("".join(row) for row in self._board))
 
     def _get_empty_cells(self) -> list[tuple[int, int]]:
         """Get list of empty cells."""
@@ -180,65 +173,56 @@ Win by getting three in a row horizontally, vertically, or diagonally.
         return {"result": GameResult.QUIT}
 
 
+@dataclass(frozen=True)
+class Analysis:
+    games: int
+    result: str
+    path: tuple[str, ...]
+
+
+@cache
+def analyze(board: str = " " * 9) -> Analysis:
+    """Count legal continuations and keep one optimal line of play."""
+    result = outcome(board)
+    if result:
+        return Analysis(1, result, (board,))
+    turn = "X" if board.count("X") == board.count("O") else "O"
+    replies = [analyze(board[:i] + turn + board[i + 1:])
+               for i, square in enumerate(board) if square == " "]
+    best = max(replies, key=lambda move: (move.result == turn, move.result == "DRAW"))
+    # Count each move order, even when two orders reach the same cached position.
+    return Analysis(sum(move.games for move in replies), best.result, (board, *best.path))
+
+
 class TicTacToeLearning:
-    """Demonstrates WOPR learning that tic-tac-toe is unwinnable."""
+    """Compare all nine openings and replay the optimal replies."""
 
-    def __init__(self, output_callback: Callable[[str], Awaitable[None]]) -> None:
+    def __init__(self, output_callback: Callable[[str], Awaitable[None]], replay=None):
         self._output = output_callback
-
-    def _render_mini_board(self, board: list[str]) -> str:
-        """Render a compact 3x3 board for rapid display."""
-        return (
-            f" {board[0]} | {board[1]} | {board[2]} \n"
-            f"---+---+---\n"
-            f" {board[3]} | {board[4]} | {board[5]} \n"
-            f"---+---+---\n"
-            f" {board[6]} | {board[7]} | {board[8]} \n"
-        )
+        self._replay = replay
 
     async def run_demonstration(self) -> None:
-        """Run the rapid tic-tac-toe learning demonstration."""
-        await self._output("\nANALYZING TIC-TAC-TOE...\n")
-        await self._output("=" * 50 + "\n\n")
-        await asyncio.sleep(0.5)
-
-        # Show a few sample games with outcomes
-        sample_games = [
-            # Game 1: X wins (but this is suboptimal play)
-            (["X", "O", "X", "O", "X", " ", "X", " ", "O"], "X WINS"),
-            # Game 2: O wins
-            (["X", "X", "O", " ", "O", "X", "O", " ", " "], "O WINS"),
-            # Game 3: Draw (optimal play)
-            (["X", "O", "X", "X", "O", "O", "O", "X", "X"], "DRAW"),
-            # Game 4: Draw
-            (["O", "X", "O", "X", "X", "O", "X", "O", "X"], "DRAW"),
-            # Game 5: Draw
-            (["X", "O", "X", "O", "O", "X", "X", "X", "O"], "DRAW"),
-        ]
-
-        await self._output("SAMPLE GAMES:\n\n")
-
-        for i, (board, result) in enumerate(sample_games):
-            await self._output(f"Game {i + 1}:        Result: {result}\n")
-            await self._output(self._render_mini_board(board))
-            await self._output("\n")
-            await asyncio.sleep(0.3)
-
-        # Rapid analysis counter
-        await self._output("ANALYZING ALL POSSIBLE GAMES...\n\n")
-        game_counts = [1000, 5000, 25000, 100000, 200000, 255168]
-
-        for count in game_counts:
-            await self._output(f"  Games analyzed: {count:,}...\n")
-            await asyncio.sleep(0.15)
-
-        await self._output("\n" + "=" * 50 + "\n")
-        await self._output("ANALYSIS COMPLETE\n")
-        await self._output("=" * 50 + "\n\n")
-        await asyncio.sleep(0.3)
-        await self._output("TOTAL GAMES ANALYZED: 255,168\n")
-        await asyncio.sleep(0.3)
-        await self._output("OPTIMAL PLAY RESULTS IN: DRAW\n")
-        await asyncio.sleep(0.3)
-        await self._output("POSSIBLE WINNER WITH OPTIMAL PLAY: NONE\n\n")
+        await self._output("\nANALYZING TIC-TAC-TOE...\n\n")
+        total = 0
+        for opening in range(9):
+            line = analyze(" " * opening + "X" + " " * (8 - opening))
+            pace = .68 ** opening
+            if self._replay:
+                for board in line.path:
+                    self._replay(opening, board, total)
+                    await asyncio.sleep(.18 * pace)
+            total += line.games
+            if self._replay:
+                self._replay(opening, line.path[-1], total)
+            await self._output(f"  OPENING {opening + 1}    {line.games:6,} GAMES    {line.result}\n")
+            await asyncio.sleep((.25 if self._replay else .75) * pace)
+        # Leave all nine boards and the final count on screen for a beat.
+        await asyncio.sleep(1.2)
+        result = analyze().result
+        if self._replay:
+            self._replay(None, "", total)
+        await self._output(f"\nTOTAL GAMES ANALYZED: {total:,}\n")
+        await self._output(f"OPTIMAL PLAY RESULTS IN: {result}\n")
+        winner = "NONE" if result == "DRAW" else result
+        await self._output(f"POSSIBLE WINNER WITH OPTIMAL PLAY: {winner}\n\n")
         await asyncio.sleep(1.0)

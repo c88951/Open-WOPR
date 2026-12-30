@@ -1,6 +1,10 @@
 """Tests for Falken's Maze."""
 
+from itertools import pairwise
+
 import pytest
+
+from wopr.games.base import GameResult
 from wopr.games.maze import FalkensMaze, MazeSolver
 
 
@@ -32,7 +36,6 @@ async def test_maze_quit():
     game = FalkensMaze(io.output_callback, io.input_callback)
     result = await game.play()
 
-    from wopr.games.base import GameResult
     assert result["result"] == GameResult.QUIT
 
 
@@ -55,26 +58,18 @@ async def test_maze_generation():
 
 @pytest.mark.asyncio
 async def test_maze_movement():
-    """Test movement in maze."""
-    io = MockIO([
-        "E",  # Move east
-        "S",  # Move south
-        "Q",  # Quit
-    ])
+    io = MockIO(["A", "W", "W", "D", "Q"])
+    game = FalkensMaze(io.output_callback, io.input_callback, width=5, height=5)
 
-    game = FalkensMaze(io.output_callback, io.input_callback, width=11, height=11)
-    game._generate_maze()
+    def open_maze():
+        game._maze = [list(row) for row in ("█████", "█   █", "█   █", "█   █", "█████")]
+        game._player_pos = (2, 2)
+        game._exit_pos = (3, 3)
 
-    # Clear a path for testing
-    game._maze[1][2] = " "
-    game._maze[2][1] = " "
-
-    initial_pos = game._player_pos
-    result = await game.play()
-
-    # Player should have moved (position changed or blocked message shown)
-    output = io.get_output()
-    assert "MOVES:" in output
+    game._generate_maze = open_maze
+    assert (await game.play())["result"] == GameResult.QUIT
+    assert game._player_pos == (2, 1) and game._moves == 3
+    assert io.get_output().count("BLOCKED!") == 1
 
 
 def test_maze_solver():
@@ -111,17 +106,17 @@ def test_maze_solver_unsolvable():
     assert path is None
 
 
-def test_maze_win_condition_detection():
-    """Test that win condition is properly detected."""
-    # Create a game instance (we won't call play())
-    game = FalkensMaze(lambda x: None, lambda: "", width=5, height=5)
-
-    # Manually set up state
-    game._player_pos = (3, 3)
-    game._exit_pos = (3, 3)
-
-    # Player is at exit - this should be the win condition
-    assert game._player_pos == game._exit_pos
+async def test_complete_generated_maze():
+    io = MockIO([])
+    game = FalkensMaze(io.output_callback, io.input_callback)
+    game._generate_maze()
+    path = MazeSolver.solve(game._maze, game._player_pos, game._exit_pos)
+    assert path
+    commands = {(1, 0): "D", (-1, 0): "A", (0, 1): "S", (0, -1): "W"}
+    io.inputs = [commands[x2 - x, y2 - y] for (x, y), (x2, y2) in pairwise(path)]
+    game._generate_maze = lambda: None
+    assert await game.play() == {"result": GameResult.WIN, "moves": len(path) - 1}
+    assert "MAZE COMPLETED" in io.get_output()
 
 
 def test_maze_can_move():

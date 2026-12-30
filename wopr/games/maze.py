@@ -1,7 +1,7 @@
 """Falken's Maze - procedurally generated maze game."""
 
-from typing import Any
 import random
+from typing import Any
 
 from .base import BaseGame, GameResult
 
@@ -33,6 +33,7 @@ Walls are represented by █
         input_callback,
         width: int = 31,
         height: int = 17,
+        rng=None,
         **kwargs
     ) -> None:
         super().__init__(output_callback, input_callback, **kwargs)
@@ -42,29 +43,30 @@ Walls are represented by █
         self._player_pos = (1, 1)
         self._exit_pos = (0, 0)
         self._moves = 0
+        self._rng = rng
 
     def _generate_maze(self) -> None:
         """Generate a maze using recursive backtracking."""
         # Initialize with all walls
+        rng = self._rng or random
         self._maze = [["█" for _ in range(self._width)] for _ in range(self._height)]
 
         # Carve passages using recursive backtracking
         def carve(x: int, y: int) -> None:
             self._maze[y][x] = " "
             directions = [(0, -2), (0, 2), (-2, 0), (2, 0)]
-            random.shuffle(directions)
+            rng.shuffle(directions)
 
             for dx, dy in directions:
                 nx, ny = x + dx, y + dy
-                if 0 < nx < self._width - 1 and 0 < ny < self._height - 1:
-                    if self._maze[ny][nx] == "█":
-                        # Carve through the wall between
-                        self._maze[y + dy // 2][x + dx // 2] = " "
-                        carve(nx, ny)
+                if 0 < nx < self._width - 1 and 0 < ny < self._height - 1 and self._maze[ny][nx] == "█":
+                    # Carve through the wall between
+                    self._maze[y + dy // 2][x + dx // 2] = " "
+                    carve(nx, ny)
 
         # Start from a random odd position
-        start_x = random.randrange(1, self._width - 1, 2)
-        start_y = random.randrange(1, self._height - 1, 2)
+        start_x = rng.randrange(1, self._width - 1, 2)
+        start_y = rng.randrange(1, self._height - 1, 2)
         carve(start_x, start_y)
 
         # Set player start position (top-left area)
@@ -123,6 +125,7 @@ Walls are represented by █
         # Generate maze
         await self.output("GENERATING MAZE...\n")
         self._generate_maze()
+        self._moves = 0
         self._running = True
 
         while self._running:
@@ -147,7 +150,7 @@ Walls are represented by █
                 dy = 1
             elif cmd in {"E", "RIGHT", "D"}:  # East
                 dx = 1
-            elif cmd in {"W", "LEFT", "A"}:  # West
+            elif cmd in {"LEFT", "A"}:  # West
                 dx = -1
             else:
                 await self.output("INVALID COMMAND\n")
@@ -191,8 +194,7 @@ class MazeSolver:
 
             for dx, dy in [(0, 1), (0, -1), (1, 0), (-1, 0)]:
                 nx, ny = x + dx, y + dy
-                if 0 <= nx < width and 0 <= ny < height:
-                    if maze[ny][nx] != "█" and (nx, ny) not in visited:
-                        queue.append(((nx, ny), path + [(nx, ny)]))
+                if 0 <= nx < width and 0 <= ny < height and maze[ny][nx] != "█" and (nx, ny) not in visited:
+                    queue.append(((nx, ny), path + [(nx, ny)]))
 
         return None

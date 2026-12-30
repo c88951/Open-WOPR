@@ -13,7 +13,7 @@ from wopr.core import GameState
 from wopr.games.board.chess import ChessGame
 from wopr.games.board.tictactoe import analyze, outcome
 from wopr.games.military.thermonuclear_war.game import GlobalThermonuclearWar, scenarios
-from wopr.window import Window
+from wopr.window import Window, run_app
 
 
 def key(code, char="", mod=0):
@@ -54,6 +54,32 @@ async def running(**kwargs):
         if not window.task.done():
             pg.event.post(pg.event.Event(pg.QUIT))
             await asyncio.wait_for(window.task, 2)
+
+
+@pytest.mark.parametrize("supported", [True, False])
+def test_startup_icon(screen, monkeypatch, supported):
+    """Load the packaged artwork before creating a window, even on a limited driver."""
+    set_icon = pg.display.set_icon
+    events = []
+
+    def record_icon(icon):
+        assert pg.display.get_surface() is None
+        assert icon.get_size() == (512, 512)
+        assert icon.get_at((0, 0)).a == 0
+        assert icon.get_at((256, 256)).a == 255
+        events.append("icon")
+        if not supported:
+            raise pg.error("unsupported icon")
+        set_icon(icon)
+
+    async def check_window(window):
+        assert window.screen is pg.display.get_surface()
+        events.append("window")
+
+    monkeypatch.setattr(pg.display, "set_icon", record_icon)
+    monkeypatch.setattr(Window, "run", check_window)
+    run_app(config=WOPRConfig(), no_sound=True)
+    assert events == ["icon", "window"]
 
 
 async def test_window_controls(screen):

@@ -1,9 +1,22 @@
 """Checkers game for WOPR."""
 
-from typing import Any
 import random
+from typing import Any
 
 from ..base import BaseGame, GameResult
+from .notation import coordinate_move
+
+Square = tuple[int, int]
+Move = tuple[Square, Square, bool]
+
+
+def square_name(square: Square) -> str:
+    row, col = square
+    return chr(ord("A") + col) + str(8 - row)
+
+
+def move_name(move: Move) -> str:
+    return square_name(move[0]) + square_name(move[1])
 
 
 class Checkers(BaseGame):
@@ -17,8 +30,9 @@ CHECKERS
 You play RED (r/R), WOPR plays BLACK (b/B).
 Uppercase letters are kings.
 
-Enter moves as: from-to (e.g., A3-B4)
-Jumps are mandatory when available.
+Enter the starting square, then the destination: A3B4 (A3-B4 also works).
+Jumps are mandatory. Enter one jump at a time with the same piece.
+Reaching the king row as a regular piece ends your turn.
 
 Commands: QUIT, BOARD, HELP
 """
@@ -97,17 +111,7 @@ Commands: QUIT, BOARD, HELP
         lines.append("")
         return "\n".join(lines)
 
-    def _parse_position(self, pos: str) -> tuple[int, int] | None:
-        """Parse position like 'A3' to (row, col)."""
-        if len(pos) != 2:
-            return None
-        col = ord(pos[0].upper()) - ord('A')
-        row = 8 - int(pos[1])
-        if 0 <= row < 8 and 0 <= col < 8:
-            return (row, col)
-        return None
-
-    def _get_valid_moves(self, is_red: bool) -> list[tuple[tuple[int, int], tuple[int, int], bool]]:
+    def _get_valid_moves(self, is_red: bool) -> list[Move]:
         """Get all valid moves for a player.
 
         Returns list of (from, to, is_jump) tuples.
@@ -140,15 +144,17 @@ Commands: QUIT, BOARD, HELP
                         # Jump
                         elif self._board[new_row][new_col] not in pieces and self._board[new_row][new_col] is not None:
                             jump_row, jump_col = new_row + dr, new_col + dc
-                            if 0 <= jump_row < 8 and 0 <= jump_col < 8:
-                                if self._board[jump_row][jump_col] is None:
-                                    jumps.append(((row, col), (jump_row, jump_col), True))
+                            if (
+                                0 <= jump_row < 8 and 0 <= jump_col < 8
+                                and self._board[jump_row][jump_col] is None
+                            ):
+                                jumps.append(((row, col), (jump_row, jump_col), True))
 
         # Jumps are mandatory
         return jumps if jumps else moves
 
-    def _make_move(self, from_pos: tuple[int, int], to_pos: tuple[int, int], is_jump: bool) -> bool:
-        """Execute a move on the board."""
+    def _make_move(self, from_pos: Square, to_pos: Square, is_jump: bool) -> list[Move]:
+        """Apply one step and return only jumps that must continue this turn."""
         from_row, from_col = from_pos
         to_row, to_col = to_pos
 
@@ -162,13 +168,18 @@ Commands: QUIT, BOARD, HELP
             mid_col = (from_col + to_col) // 2
             self._board[mid_row][mid_col] = None
 
-        # King promotion
+        # Crowning ends the turn, even if the new king could jump backwards.
         if piece == "r" and to_row == 0:
             self._board[to_row][to_col] = "R"
+            return []
         elif piece == "b" and to_row == 7:
             self._board[to_row][to_col] = "B"
+            return []
 
-        return True
+        if not is_jump:
+            return []
+        moves = self._get_valid_moves(is_red=piece in ("r", "R"))
+        return [move for move in moves if move[0] == to_pos and move[2]]
 
     def _count_pieces(self) -> tuple[int, int]:
         """Count pieces for each side."""
@@ -182,26 +193,12 @@ Commands: QUIT, BOARD, HELP
                     black += 1
         return red, black
 
-    def _wopr_move(self) -> tuple[tuple[int, int], tuple[int, int]] | None:
-        """Calculate WOPR's move."""
-        moves = self._get_valid_moves(is_red=False)
-        if not moves:
-            return None
-
-        # Prefer jumps
-        jumps = [m for m in moves if m[2]]
-        if jumps:
-            from_pos, to_pos, _ = random.choice(jumps)
-            return from_pos, to_pos
-
-        # Otherwise random move
-        from_pos, to_pos, _ = random.choice(moves)
-        return from_pos, to_pos
-
     async def play(self) -> dict[str, Any]:
         """Play the game."""
         await self.show_instructions()
         self._running = True
+        continuations: list[Move] = []
+        feedback = ""
 
         while self._running:
             await self.output(self._render_board())
@@ -217,16 +214,21 @@ Commands: QUIT, BOARD, HELP
                 return {"result": GameResult.WIN}
 
             # Player's turn
-            valid_moves = self._get_valid_moves(is_red=True)
+            valid_moves = continuations or self._get_valid_moves(is_red=True)
             if not valid_moves:
                 await self.output("NO VALID MOVES. WOPR WINS!\n")
                 return {"result": GameResult.LOSE}
 
-            has_jump = any(m[2] for m in valid_moves)
-            if has_jump:
-                await self.output("JUMP AVAILABLE - YOU MUST JUMP\n")
-
-            await self.output("YOUR MOVE (e.g., A3-B4): ")
+            choices = {move_name(move): move for move in valid_moves}
+            example = next(iter(choices))
+            if continuations:
+                prompt = f"JUMP AGAIN FROM {example[:2]} ({' OR '.join(choices)}): "
+            elif valid_moves[0][2]:
+                prompt = f"YOU MUST JUMP (e.g., {example}): "
+            else:
+                prompt = f"YOUR MOVE (e.g., {example}): "
+            await self.output(feedback + prompt)
+            feedback = ""
             move_str = await self._input()
 
             cmd = move_str.strip().upper()
@@ -238,46 +240,27 @@ Commands: QUIT, BOARD, HELP
                 await self.show_instructions()
                 continue
 
-            # Parse move
-            try:
-                parts = cmd.split("-")
-                if len(parts) != 2:
-                    raise ValueError()
-                from_pos = self._parse_position(parts[0])
-                to_pos = self._parse_position(parts[1])
-                if not from_pos or not to_pos:
-                    raise ValueError()
-            except:
-                await self.output("INVALID FORMAT. USE: A3-B4\n")
+            coordinates = coordinate_move(cmd)
+            if not coordinates:
+                feedback = "INVALID FORMAT. "
+                continue
+            move = choices.get(coordinates.upper())
+            if not move:
+                feedback = "ILLEGAL MOVE. "
                 continue
 
-            # Validate move
-            is_valid = False
-            is_jump = False
-            for vfrom, vto, vjump in valid_moves:
-                if vfrom == from_pos and vto == to_pos:
-                    is_valid = True
-                    is_jump = vjump
-                    break
-
-            if not is_valid:
-                await self.output("ILLEGAL MOVE\n")
+            continuations = self._make_move(*move)
+            if continuations:
                 continue
 
-            self._make_move(from_pos, to_pos, is_jump)
-
-            # WOPR's turn
-            await self.output("\nWOPR IS THINKING...\n")
-            wopr_move = self._wopr_move()
-            if wopr_move:
-                from_pos, to_pos = wopr_move
-                is_jump = abs(from_pos[0] - to_pos[0]) == 2
-                self._make_move(from_pos, to_pos, is_jump)
-                from_str = chr(ord('A') + from_pos[1]) + str(8 - from_pos[0])
-                to_str = chr(ord('A') + to_pos[1]) + str(8 - to_pos[0])
-                await self.output(f"WOPR PLAYS: {from_str}-{to_str}\n")
-            else:
+            replies = self._get_valid_moves(is_red=False)
+            if not replies:
                 await self.output("WOPR CANNOT MOVE. YOU WIN!\n")
                 return {"result": GameResult.WIN}
+            await self.output("\nWOPR IS THINKING...\n")
+            while replies:
+                reply = random.choice(replies)
+                replies = self._make_move(*reply)
+                await self.output(f"WOPR PLAYS: {move_name(reply)}\n")
 
         return {"result": GameResult.QUIT}

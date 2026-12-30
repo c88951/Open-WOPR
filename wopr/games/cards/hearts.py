@@ -1,15 +1,12 @@
 """Hearts card game."""
 
 from typing import Any
-import random
-from collections import defaultdict
 
 from ..base import CardGame, GameResult
 
 
 class PlayerQuit(Exception):
     """Raised when player wants to quit the game."""
-    pass
 
 
 class Hearts(CardGame):
@@ -24,11 +21,13 @@ Avoid taking hearts (1 point each) and Queen of Spades (13 points).
 Or "shoot the moon" - take all hearts and the Queen for 0 points
 while opponents get 26 each!
 
-Play starts immediately after the deal.
+Pass three cards left, right, then across. Keep all on hand four.
+Repeat this cycle. Example: PASS 1,2,3
 2 of Clubs leads the first trick. Must follow suit if possible.
-Hearts can't be led until "broken" (played when unable to follow).
+Avoid points on trick one if possible. Lead hearts only after a
+heart has been played or when holding only hearts.
 
-First to 100 points loses. Lowest score wins.
+At 100 or more, lowest score wins. Shared low score ties.
 
 Commands:
   PLAY n  - Play card at position n
@@ -66,6 +65,48 @@ Commands:
             self._hands[i] = self._sort_hand(self._hands[i])
         self._hearts_broken = False
 
+    async def _command(self, prompt: str) -> str:
+        while True:
+            cmd = (await self.input(prompt)).strip().upper()
+            if cmd in {"QUIT", "Q"}:
+                raise PlayerQuit()
+            if cmd == "HAND":
+                await self.output(self._render_hand(self._hands[0]) + "\n")
+            elif cmd == "SCORE":
+                await self.output(f"SCORES: YOU={self._scores[0]} WOPR-A={self._scores[1]} "
+                                  f"WOPR-B={self._scores[2]} WOPR-C={self._scores[3]}\n")
+            else:
+                return cmd
+
+    async def _pass_cards(self) -> None:
+        direction, offset = (("LEFT", 1), ("RIGHT", -1), ("ACROSS", 2), ("HOLD", 0))[self._hand_number % 4]
+        if not offset:
+            await self.output("HOLD - NO PASS THIS HAND\n")
+            return
+
+        hand = self._hands[0]
+        positions = {str(i + 1): card for i, card in enumerate(hand)}
+        await self.output(f"YOUR HAND:\n{self._render_hand(hand)}\n")
+        while True:
+            cmd = await self._command(f"PASS THREE {direction} (PASS 1,2,3): ")
+            value = cmd.removeprefix("PASS ")
+            numbers = [n.strip() for n in value.split(",")] if "," in value else value.split()
+            if len(numbers) == len(set(numbers)) == 3 and all(n in positions for n in numbers):
+                break
+            await self.output("CHOOSE THREE DIFFERENT CARD NUMBERS\n")
+
+        # Choose all packets before anyone receives a card.
+        packets = [[positions[n] for n in numbers]]
+        for player in range(1, 4):
+            packets.append(sorted(self._hands[player], key=lambda c: (
+                self._card_points(c), self._card_value(c)
+            ), reverse=True)[:3])
+        for player, cards in self._hands.items():
+            kept = [card for card in cards if card not in packets[player]]
+            self._hands[player] = self._sort_hand(kept + packets[(player - offset) % 4])
+        await self.output(f"YOU PASSED {direction}: {self._hand_str(packets[0])}\n")
+        await self.output(f"RECEIVED: {self._hand_str(packets[(-offset) % 4])}\n")
+
     def _card_points(self, card: tuple[str, str]) -> int:
         """Get point value of a card."""
         if card[1] == "♥":
@@ -92,9 +133,8 @@ Commands:
         hand = self._hands[player]
 
         # First trick - 2 of clubs must lead
-        if not self._trick and not lead_suit:
-            if ("2", "♣") in hand:
-                return [("2", "♣")]
+        if not lead_suit and ("2", "♣") in hand:
+            return [("2", "♣")]
 
         # Must follow suit if possible
         if lead_suit:
@@ -103,7 +143,7 @@ Commands:
                 return same_suit
 
         # First trick - can't play hearts or Q of spades
-        if len(self._trick) < 4 and not lead_suit:
+        if len(hand) == 13:
             non_points = [c for c in hand if self._card_points(c) == 0]
             if non_points:
                 return non_points
@@ -147,6 +187,7 @@ Commands:
     async def _play_hand(self) -> list[int]:
         """Play one hand. Returns points taken by each player."""
         self._deal_hands()
+        await self._pass_cards()
         points = [0, 0, 0, 0]
         leader = 0
 
@@ -173,57 +214,27 @@ Commands:
                         await self.output(f"CURRENT TRICK: {trick_str}\n")
 
                     valid = self._valid_plays(0, lead_suit)
-                    sorted_hand = self._sort_hand(self._hands[0])
-
+                    hand = self._hands[0]
                     while True:
-                        await self.output("PLAY (card number): ")
-                        cmd = (await self._input()).strip().upper()
-
-                        if cmd in {"QUIT", "Q"}:
-                            raise PlayerQuit()
-
-                        if cmd == "HAND":
-                            await self.output(f"{self._render_hand(self._hands[0])}\n")
+                        cmd = await self._command("PLAY (card number): ")
+                        number = cmd.removeprefix("PLAY ").strip()
+                        if number not in {str(i + 1) for i in range(len(hand))}:
+                            await self.output("INVALID CARD NUMBER\n")
                             continue
-
-                        if cmd == "SCORE":
-                            await self.output(f"SCORES: YOU={self._scores[0]} ")
-                            await self.output(f"WOPR-A={self._scores[1]} ")
-                            await self.output(f"WOPR-B={self._scores[2]} ")
-                            await self.output(f"WOPR-C={self._scores[3]}\n")
-                            continue
-
-                        try:
-                            pos = int(cmd.split()[-1]) - 1
-                            if 0 <= pos < len(sorted_hand):
-                                card = sorted_hand[pos]
-                                if card in valid:
-                                    self._hands[0].remove(card)
-                                    self._trick.append((0, card))
-                                    if not lead_suit:
-                                        lead_suit = card[1]
-                                    if card[1] == "♥":
-                                        self._hearts_broken = True
-                                    await self.output(f"YOU PLAY: [{self._card_str(card)}]\n")
-                                    break
-                                else:
-                                    await self.output("INVALID PLAY\n")
-                            else:
-                                await self.output("INVALID CARD NUMBER\n")
-                        except:
-                            await self.output("ENTER CARD NUMBER\n")
-
+                        card = hand[int(number) - 1]
+                        if card in valid:
+                            break
+                        await self.output("INVALID PLAY. LEGAL CARDS: " + self._hand_str(valid) + "\n")
+                    await self.output(f"YOU PLAY: [{self._card_str(card)}]\n")
                 else:
-                    # WOPR's turn
                     card = self._wopr_play(current, lead_suit)
-                    self._hands[current].remove(card)
-                    self._trick.append((current, card))
-                    if not lead_suit:
-                        lead_suit = card[1]
-                    if card[1] == "♥":
-                        self._hearts_broken = True
                     name = ["YOU", "WOPR-A", "WOPR-B", "WOPR-C"][current]
                     await self.output(f"{name} PLAYS: [{self._card_str(card)}]\n")
+                self._hands[current].remove(card)
+                self._trick.append((current, card))
+                lead_suit = lead_suit or card[1]
+                if card[1] == "♥":
+                    self._hearts_broken = True
 
             # Determine winner
             winner = self._trick_winner(self._trick)
@@ -249,33 +260,30 @@ Commands:
 
                 points = await self._play_hand()
 
-                # Check for shoot the moon
-                for i in range(4):
-                    if points[i] == 26:
-                        await self.output(f"\n{'['*3} SHOT THE MOON! {']'*3}\n")
-                        for j in range(4):
-                            if j != i:
-                                self._scores[j] += 26
-                        points = [0, 0, 0, 0]
-                        break
+                if 26 in points:
+                    await self.output("\n[[[ SHOT THE MOON! ]]]\n")
+                    points = [0 if score == 26 else 26 for score in points]
 
                 for i in range(4):
                     self._scores[i] += points[i]
 
                 self._hand_number += 1
 
-                await self.output(f"\nHAND COMPLETE. POINTS THIS HAND:\n")
+                await self.output("\nHAND COMPLETE. POINTS THIS HAND:\n")
                 await self.output(f"YOU: {points[0]}  WOPR-A: {points[1]}  ")
                 await self.output(f"WOPR-B: {points[2]}  WOPR-C: {points[3]}\n")
 
         except PlayerQuit:
-            pass
+            return {"result": GameResult.QUIT}
 
         # Determine winner
-        await self.output(f"\nFINAL SCORES:\n")
+        await self.output("\nFINAL SCORES:\n")
         await self.output(f"YOU: {self._scores[0]}  WOPR-A: {self._scores[1]}  ")
         await self.output(f"WOPR-B: {self._scores[2]}  WOPR-C: {self._scores[3]}\n")
 
+        if self._scores[0] == min(self._scores) and self._scores.count(self._scores[0]) > 1:
+            await self.output("TIED FOR LOW SCORE\n")
+            return {"result": GameResult.DRAW}
         if self._scores[0] == min(self._scores):
             await self.output("YOU WIN!\n")
             return {"result": GameResult.WIN}

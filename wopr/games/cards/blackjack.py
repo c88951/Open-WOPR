@@ -1,14 +1,13 @@
 """Blackjack card game."""
 
+from decimal import Decimal
 from typing import Any
-import random
 
 from ..base import CardGame, GameResult
 
 
 class PlayerQuit(Exception):
     """Raised when player wants to quit the game."""
-    pass
 
 
 class Blackjack(CardGame):
@@ -28,12 +27,13 @@ Commands:
   D or DOUBLE - Double bet and take one card
   Q or QUIT   - Leave the table
 
-Dealer stands on 17.
+Bet whole chips. An opening blackjack pays 3:2, including half chips.
+Dealer stands on 17. A dealer blackjack ends the hand immediately.
 """
 
     def __init__(self, *args, starting_chips: int = 100, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        self._chips = starting_chips
+        self._chips: int | Decimal = starting_chips
         self._player_hand: list[tuple[str, str]] = []
         self._dealer_hand: list[tuple[str, str]] = []
         self._bet = 0
@@ -199,14 +199,14 @@ Dealer stands on 17.
         await self.output(f"\nYOU HAVE {self._chips} CHIPS\n")
 
         try:
-            while self._chips > 0:
+            while self._chips >= 1:
                 # Get bet
                 await self.output(f"\nCHIPS: {self._chips}\n")
                 await self.output("BET (or Q to quit): ")
                 bet_str = await self._input()
 
                 if bet_str.strip().upper() in {"Q", "QUIT"}:
-                    break
+                    raise PlayerQuit
 
                 try:
                     self._bet = int(bet_str)
@@ -214,7 +214,7 @@ Dealer stands on 17.
                         await self.output("INVALID BET\n")
                         continue
                 except ValueError:
-                    await self.output("ENTER A NUMBER\n")
+                    await self.output("ENTER A WHOLE NUMBER OF CHIPS\n")
                     continue
 
                 self._chips -= self._bet
@@ -227,14 +227,23 @@ Dealer stands on 17.
                 player_value = self._hand_value(self._player_hand)
                 dealer_value = self._hand_value(self._dealer_hand)
 
-                if player_value == 21:
-                    await self.output("BLACKJACK!\n")
-                    if dealer_value == 21:
+                if dealer_value == 21:
+                    await self._show_table(reveal_dealer=True)
+                    if player_value == 21:
                         await self.output("DEALER ALSO HAS BLACKJACK - PUSH\n")
                         self._chips += self._bet
                     else:
-                        await self.output("YOU WIN 3:2!\n")
-                        self._chips += int(self._bet * 2.5)
+                        await self.output("DEALER BLACKJACK - DEALER WINS\n")
+                    continue
+
+                if player_value == 21:
+                    await self.output("BLACKJACK!\n")
+                    # The stake was debited before the deal. Return it plus the full win.
+                    profit = Decimal(3 * self._bet) / 2
+                    self._chips += self._bet + profit
+                    if self._chips % 1 == 0:
+                        self._chips = int(self._chips)
+                    await self.output(f"YOU WIN 3:2!  PROFIT: {profit} CHIPS\n")
                     continue
 
                 # Player's turn
@@ -263,12 +272,11 @@ Dealer stands on 17.
                     self._chips += self._bet
 
         except PlayerQuit:
-            pass
-
-        # Game over
-        if self._chips <= 0:
-            await self.output("\nYOU'RE BROKE!\n")
-            return {"result": GameResult.LOSE, "chips": 0}
-        else:
             await self.output(f"\nYOU LEAVE WITH {self._chips} CHIPS\n")
             return {"result": GameResult.QUIT, "chips": self._chips}
+
+        if self._chips == 0:
+            await self.output("\nYOU'RE BROKE!\n")
+        else:
+            await self.output(f"\nMINIMUM BET IS 1 CHIP. YOU HAVE {self._chips} CHIPS LEFT.\n")
+        return {"result": GameResult.LOSE, "chips": self._chips}

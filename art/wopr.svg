@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="512" height="512" viewBox="0 0 512 512">
+  <title>Open WOPR — illuminated computer cabinet</title>
+  <!-- Export as a transparent 512 px PNG for SDL. All lettering is outlined. -->
+  <defs>
+    <linearGradient id="steel" x2=".2" y2="1">
+      <stop stop-color="#91a6bd"/><stop offset=".38" stop-color="#6a8099"/><stop offset="1" stop-color="#3d5067"/>
+    </linearGradient>
+    <linearGradient id="side" x2=".8" y2=".25">
+      <stop stop-color="#495f76"/><stop offset=".5" stop-color="#35475f"/><stop offset="1" stop-color="#1c2c42"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="1" y2="0">
+      <stop stop-color="#31445b"/><stop offset=".25" stop-color="#5c728c"/>
+      <stop offset=".65" stop-color="#889eb8"/><stop offset="1" stop-color="#61758d"/>
+    </linearGradient>
+    <linearGradient id="top" x2=".8" y2=".55">
+      <stop stop-color="#effaff"/><stop offset=".5" stop-color="#b6cde2"/><stop offset="1" stop-color="#819ab4"/>
+    </linearGradient>
+    <linearGradient id="roll" x2="0" y2="1">
+      <stop stop-color="#8da5bd"/><stop offset=".24" stop-color="#cddff0"/>
+      <stop offset=".41" stop-color="#9bb3cd"/><stop offset=".85" stop-color="#5d728c"/><stop offset="1" stop-color="#4c617b"/>
+    </linearGradient>
+    <linearGradient id="door" x2="0" y2="1">
+      <stop stop-color="#465970"/><stop offset="1" stop-color="#61748c"/>
+    </linearGradient>
+    <linearGradient id="glass" x2="0" y2="1">
+      <stop stop-color="#130f19"/><stop offset=".52" stop-color="#502025"/><stop offset="1" stop-color="#140e14"/>
+    </linearGradient>
+    <linearGradient id="nickel" x2=".35" y2="1">
+      <stop stop-color="#fff"/><stop offset=".5" stop-color="#b6c6d7"/><stop offset=".55" stop-color="#516377"/><stop offset="1" stop-color="#daeaff"/>
+    </linearGradient>
+    <g id="lock">
+      <circle cy="1" r="8" fill="#1a2a40" stroke="#91a9c1" stroke-width="1.6"/>
+      <circle r="6" fill="url(#nickel)"/>
+      <path d="M-4 1L4 -1" stroke="#101827" stroke-width="2.4"/>
+    </g>
+    <g id="doorPanel">
+      <rect x="0" y="2" width="78" height="106" rx="4" fill="#96acc2"/>
+      <rect width="78" height="106" rx="4" fill="#19283c"/>
+      <rect x="2" y="3" width="72" height="102" rx="3" fill="url(#door)"/>
+      <use xlink:href="#lock" x="39" y="24"/>
+    </g>
+    <!-- Four hand-lettered capitals, 100 by 30. -->
+    <g id="name" fill="#f8fbff" fill-rule="evenodd">
+      <path d="M0 0H7L10 19L13 5H18L21 19L24 0H31L25 30H18L15.5 19L13 30H6Z"/>
+      <path d="M40 0H49Q55 0 55 7V23Q55 30 49 30H40Q33 30 33 23V7Q33 0 40 0ZM42 6Q40 6 40 9V21Q40 24 42 24H46Q48 24 48 21V9Q48 6 46 6Z"/>
+      <path d="M58 0H72Q79 0 79 7V13Q79 20 72 20H65V30H58ZM65 6V14H70Q72 14 72 12V8Q72 6 70 6Z"/>
+      <path d="M82 0H96Q103 0 103 7V12Q103 16 99 18L104 30H96L92 20H89V30H82ZM89 6V14H94Q96 14 96 12V8Q96 6 94 6Z"/>
+    </g>
+    <!-- Stagger the lit bulbs in each row of the wraparound readout. -->
+    <g id="matrix" fill="none" stroke-linecap="round" stroke-dasharray=".1 10.9">
+      <path stroke="#802f2a" stroke-width="7" d="M0 0H177M0 11H177M0 22H177M0 33H177M0 44H177"/>
+      <path stroke="#ff5329" stroke-width="9" d="M0 0H24M44 0H78M110 0H134M154 0H177M0 11H12M33 11H57M77 11H101M121 11H156M22 22H45M66 22H112M132 22H166M0 33H35M55 33H80M99 33H123M143 33H177M11 44H35M44 44H68M88 44H113M132 44H144M165 44H177"/>
+      <path stroke="#ffa53d" stroke-width="7" d="M0 0H13M44 0H78M121 0H134M165 0H177M0 11H1M44 11H56M88 11H100M121 11H145M33 22H45M66 22H101M143 22H166M0 33H23M55 33H68M110 33H123M154 33H177M22 44H35M55 44H57M88 44H101M132 44H134M165 44H177"/>
+      <path stroke="#fff0aa" stroke-width="5.5" d="M11 0H13M55 0H78M121 0H123M165 0H177M44 11H56M88 11H90M132 11H145M33 22H45M77 22H101M154 22H166M0 33H12M55 33H57M110 33H123M165 33H177M22 44H24M88 44H101M132 44H134M176 44H177"/>
+    </g>
+    <g id="bank" stroke-linecap="round" stroke-dasharray=".1 9.9" fill="none">
+      <path d="M0 0H31M0 10H31M0 20H31" stroke="#ff4f21" stroke-width="8"/>
+      <path d="M0 0H11M20 10H31M0 20H21" stroke="#ffcf61" stroke-width="6"/>
+    </g>
+  </defs>
+
+  <!-- Plinth and lower enclosure. Front edges rise one unit in five. -->
+  <g stroke="#0c1829" stroke-width="7" stroke-linejoin="round">
+    <path fill="#22334a" d="M35 382L471 304V397L161 460Q146 463 133 458L35 419Z"/>
+    <path fill="url(#side)" d="M19 254L151 286L156 442Q143 445 131 441L29 401Q19 397 19 388Z"/>
+    <path fill="url(#steel)" d="M141 297L368 251V399L152 442L141 443"/>
+    <path fill="url(#steel)" d="M356 262L492 234V376Q492 389 480 391L367 414L356 410Z"/>
+  </g>
+  <path fill="url(#edge)" d="M120 292L154 293V438Q142 442 120 433Z"/>
+  <path fill="#11233a" d="M133 457L133 445L147 447V459Z"/>
+  <path fill="url(#top)" d="M22 253L341 189L489 233L366 266L355 259L151 303Q136 306 123 301Z"/>
+  <path fill="none" stroke="#c8daed" stroke-width="3" d="M23 257L127 301Q139 306 153 303L353 263M367 271L487 246"/>
+  <g transform="matrix(1 -.2 0 1 160 317)">
+    <use xlink:href="#doorPanel"/>
+    <use xlink:href="#doorPanel" x="85"/>
+    <rect x="170" width="23" height="62" rx="3" fill="#31455c" stroke="#9caec1" stroke-width="1.5"/>
+    <path stroke="#afbbca" stroke-width="3" stroke-linecap="round" d="M175 6h.1M188 6h.1M175 56h.1M188 56h.1"/>
+  </g>
+  <g transform="matrix(1 -.2 0 1 371 283)">
+    <use xlink:href="#doorPanel" transform="scale(1.32 .91)"/>
+    <path d="M3 109H98" stroke="#273a52" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <use xlink:href="#name" transform="matrix(.74 .3 0 .82 36 282)"/>
+  <path d="M37 315L112 345" stroke="#b4c7da" stroke-width="3"/>
+
+  <!-- Rear spine, raised shoulder and rounded right-hand tower. -->
+  <g stroke="#101d30" stroke-width="6" stroke-linejoin="round">
+    <path fill="url(#side)" d="M217 72L343 47L410 68V167L217 206Z"/>
+    <path fill="url(#top)" d="M217 72L343 47L410 68L283 94Z"/>
+    <path fill="url(#side)" d="M281 94L413 68L452 82Q483 93 483 121V236L365 263L280 227Z"/>
+    <path fill="url(#top)" d="M22 144L218 106L281 127L80 173Z"/>
+    <path fill="url(#side)" d="M22 144L82 165V278L33 258V190L22 184Z"/>
+    <path fill="url(#roll)" d="M80 173L281 130L320 143L318 185L85 235L81 275L57 266V206Q57 181 80 173Z"/>
+  </g>
+  <path d="M223 72L283 91L403 67M29 145L79 163L274 125" stroke="#e5f2ff" stroke-width="3" fill="none"/>
+  <path fill="url(#glass)" d="M23 178L52 190V239L23 228Z"/>
+  <g transform="matrix(.65 .24 0 .8 27 186)"><use xlink:href="#bank"/><use xlink:href="#bank" y="24"/></g>
+  <g transform="matrix(1 -.2 0 1 356 144)">
+    <path fill="url(#steel)" d="M0 0H125V115Q125 120 120 120H7L0 119Z"/>
+    <path fill="url(#roll)" d="M-69 -36L55 -36L98 -12Q125 2 125 32H0Q0 2 -26 -12Z" transform="translate(0 -17)"/>
+    <path d="M-67 -52L56 -52M0 12V118M122 13V111" stroke="#dcecff" stroke-width="3" fill="none"/>
+    <rect x="9" y="12" width="106" height="51" rx="4" fill="url(#glass)" stroke="#202a3b" stroke-width="5"/>
+    <use xlink:href="#bank" x="19" y="23"/>
+    <use xlink:href="#bank" x="76" y="23"/>
+    <path stroke="#c6d2da" stroke-width="2.5" d="M50 49H74M50 54H74M50 59H74"/>
+    <path d="M12 67H112" stroke="#acc2da" stroke-width="2"/>
+    <use xlink:href="#name" x="10" y="75"/>
+    <path d="M11 111H114" stroke="#bfcede" stroke-width="3" stroke-dasharray="17 3 27 3 16 3 34"/>
+  </g>
+
+  <!-- The lower bank wraps around the near edge. -->
+  <path fill="url(#side)" stroke="#162239" stroke-width="6" stroke-linejoin="round"
+        d="M73 195L277 155L352 177V256L148 297Q135 299 124 294L76 275V241L73 238Z"/>
+  <path fill="url(#steel)" d="M135 206L337 165Q349 163 349 177V255L148 295L135 296Z"/>
+  <path fill="url(#top)" d="M74 194L276 153L340 173L138 215Z"/>
+  <path fill="url(#roll)" d="M74 194L132 211L334 170Q349 167 349 180V200L139 242L74 220Z"/>
+  <path fill="url(#edge)" d="M111 205L132 211L153 207V237L131 241L111 234Z"/>
+  <path fill="none" stroke="#e6f6ff" stroke-width="3.5" d="M80 193L128 209Q134 211 141 209L335 170"/>
+  <path fill="url(#glass)" stroke="#111926" stroke-width="5" stroke-linejoin="round"
+        d="M77 214L128 232Q136 235 145 233L331 196V257L145 294Q135 296 128 293L77 275Z"/>
+  <g transform="matrix(1 -.2 0 1 145 241)"><use xlink:href="#matrix"/></g>
+  <g transform="matrix(.83 .29 0 1 84 225)">
+    <use xlink:href="#bank"/><use xlink:href="#bank" x="2" y="25"/>
+    <path d="M43 0V45M54 0V45" stroke="#ff8935" stroke-width="7" stroke-dasharray=".1 10.9" stroke-linecap="round"/>
+  </g>
+  <path fill="none" stroke="#c6dcf2" stroke-width="2.5" d="M79 278L126 295Q136 299 150 296L335 259"/>
+</svg>

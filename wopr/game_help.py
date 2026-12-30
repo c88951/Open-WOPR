@@ -2,7 +2,9 @@
 
 from dataclasses import dataclass
 
-HELP_HINT = "TYPE HELP FOR GAME INSTRUCTIONS"
+HELP_HINT = "HELP  GUIDE"
+DEMO_HINT = "Type DEMO at the game prompt to watch an example. Escape returns to your game."
+MENU_HINT = "MENU"
 RETURN_HINT = "ENTER  RETURN TO GAME"
 
 
@@ -10,7 +12,7 @@ RETURN_HINT = "ENTER  RETURN TO GAME"
 class Guide:
     goal: str
     commands: tuple[tuple[str, str], ...]
-    leave: str = "Type Q to leave the game."
+    leave: str = "Type MENU at any game prompt to leave and return to the main menu."
 
 
 GUIDES = {
@@ -18,22 +20,23 @@ GUIDES = {
         "You play White. Checkmate the black king to win.",
         (
             ("Find a square", "Read the letter along the bottom and the number on the side."),
-            ("From / to", "Type the starting square first, then the destination. No spaces."),
-            ("e2e4", "To open, move the pawn from e2 to e4. Type e2e4 and press Enter."),
+            ("From / to", "Use upper or lower case for squares. The hyphen is optional."),
+            ("E2E4", "To open, move the pawn from E2 to E4. Type E2E4 and press Enter."),
             ("Nf3", "Another opening move. N means knight. f3 is its destination."),
             ("O-O / O-O-O", "Castle on the king's side or the queen's side when legal."),
-            ("e7e8q", "Promotion example. Add q to turn your pawn into a queen."),
+            ("E7E8Q", "Promotion example. Add Q to turn your pawn into a queen."),
             ("RESIGN", "Concede the game to WOPR."),
         ),
     ),
     "CHECKERS": Guide(
         "You play Red. Capture all black pieces or block every black move.",
         (
-            ("A3-B4", "Opening example. Type the two squares with a hyphen between."),
+            ("A3B4", "Move from A3 to B4. Uppercase or lowercase. A hyphen is optional."),
             ("Move", "Go one square diagonally toward row 8 onto an empty square."),
-            ("A3-C5", "Jump example. Leap over an opponent on B4 to an empty C5."),
-            ("Capture", "If a jump is available, you must take a jump."),
-            ("Kings", "Reach row 8 to become a king and move in either direction."),
+            ("A3C5", "Jump example. Jump an opponent on B4 to an empty C5."),
+            ("C5E7", "Jump again with that piece if Black is on D6 and E7 is empty."),
+            ("Capture", "Jumps are mandatory. Enter one jump at a time."),
+            ("Kings", "Crowning on row 8 ends your turn. Kings can also move backward."),
             ("BOARD", "Display the position again."),
         ),
     ),
@@ -51,6 +54,7 @@ GUIDES = {
         (
             ("UP / DOWN", "Move one step vertically. Type the word and press Enter."),
             ("LEFT / RIGHT", "Move one step horizontally. A wall blocks that direction."),
+            ("W / A / S / D", "Move up, left, down or right. W always moves up."),
             ("Example", "Type RIGHT if the space to the right of @ is clear."),
             ("S / E on map", "These mark the starting square and the exit."),
         ),
@@ -59,6 +63,8 @@ GUIDES = {
         "Beat the dealer's total without going over 21.",
         (
             ("Bet", "Enter a whole number of chips you have. For example, 5."),
+            ("Blackjack", "An opening 21 pays 3:2. A 5-chip bet wins 7.5 plus your bet."),
+            ("Dealer blackjack", "The hand ends immediately. Two opening 21s return your bet."),
             ("HIT", "Take another card. You lose the hand if you go over 21."),
             ("STAND", "Keep your total and let the dealer play."),
             ("DOUBLE", "With two cards and enough chips, double the bet and draw one."),
@@ -66,21 +72,26 @@ GUIDES = {
         ),
     ),
     "GIN RUMMY": Guide(
-        "Collect sets and runs. Reduce the value of your unmatched cards.",
+        "Draw one card, then discard one. Keep ten cards in sets and runs.",
         (
-            ("DRAW DECK", "Start your turn by drawing the top card from the deck."),
-            ("DRAW DISCARD", "Instead, take the face-up discard if there is one."),
-            ("DISCARD 3", "Example. Discard the third card in your hand to end your turn."),
+            ("DRAW DECK", "Take the top card from the deck. Your hand now has 11 cards."),
+            ("DRAW DISCARD", "Take the face-up card instead. Keep it for this turn."),
+            ("DISCARD 3", "Drop card 3 from the numbered hand. WOPR plays next."),
             ("HAND", "Review sets of one rank, runs in one suit and unmatched cards."),
-            ("KNOCK / GIN", "Knock with 10 or fewer unmatched points. Gin requires zero."),
+            ("KNOCK 3", "Discard and knock with at most 10 unmatched points. Ties lose."),
+            ("GIN 3", "Discard card 3 and go gin if all ten remaining cards meld."),
+            ("KNOCK / GIN", "Enter the card number at the next prompt or type CANCEL."),
         ),
     ),
     "HEARTS": Guide(
         "Finish with the lowest score. Each heart costs 1 and the queen of spades costs 13.",
         (
-            ("PLAY 3", "Example. Play card number 3 from the hand on screen."),
+            ("PASS 1,2,3", "Pass three different cards left, then right next hand."),
+            ("Passing", "Pass across on hand three. Keep all on hand four. Repeat."),
+            ("PLAY 3", "Play card 3. Avoid points on the first trick if possible."),
             ("Follow suit", "Play the suit led if you have it. The two of clubs opens."),
-            ("Tricks", "The highest card in the suit led takes all points in the trick."),
+            ("Leading hearts", "Wait until a heart is played unless you hold only hearts."),
+            ("Shoot the moon", "Take all 26 points to give each opponent 26 instead."),
             ("HAND / SCORE", "Review your cards or see the running scores."),
         ),
     ),
@@ -89,6 +100,7 @@ GUIDES = {
         (
             ("BID 2 HEARTS", "Example. Bid for eight tricks with hearts as the trump suit."),
             ("Bidding", "Type BID, a level from 1 to 7 and a suit or NO TRUMP."),
+            ("Low to high", "Clubs, diamonds, hearts, spades, no trump. 7NT is highest."),
             ("PASS", "Decline to bid. Each new bid must be higher."),
             ("Playing a card", "Type just its number, for example 3. Follow suit if you can."),
             ("Tricks", "The highest trump wins, otherwise the highest of the suit led."),
@@ -97,7 +109,7 @@ GUIDES = {
     "POKER": Guide(
         "Make the strongest five-card hand. Each new deal costs five chips.",
         (
-            ("DISCARD 1,3", "Example. Replace the first and third cards, then show hands."),
+            ("DISCARD 1,3", "Replace one to three different cards, then show hands."),
             ("KEEP", "Go to showdown with all five cards."),
             ("FOLD", "Give up the pot and go to the next deal."),
             ("Low to high", "High card, one pair, two pair, three of a kind, straight."),
@@ -107,24 +119,26 @@ GUIDES = {
     "FIGHTER COMBAT": Guide(
         "Manage the energy and distance gauges through the simulated encounter.",
         (
-            ("1 / 2", "Climb or dive. Climbing uses energy. Diving restores energy."),
+            ("1 / 2", "Climb uses 20 energy. Dive restores up to 30. Limit 20 turns."),
             ("3 / 4 / 5", "Turn, fire or evade. Use the numbers in the action list."),
             ("Example", "Type 3 and press Enter to choose TURN."),
         ),
     ),
     "GUERRILLA ENGAGEMENT": Guide(
-        "Keep public support up while managing the resources shown each month.",
+        "Reach 80% support or reduce opposing strength to 10% while keeping support.",
         (
-            ("1 / 2", "Choose patrol or aid."),
-            ("3 / 4", "Choose strike or intelligence."),
+            ("1 / 2", "Patrol costs 10 resources. Aid costs 25."),
+            ("3 / 4", "Strike costs 20. Intelligence costs 5."),
+            ("Budget", "Running out before meeting either goal gives a draw."),
             ("Example", "Type 2 for aid. Review the new support and resource readings."),
         ),
     ),
     "DESERT WARFARE": Guide(
-        "Complete the three objectives before your unit count reaches zero.",
+        "Take three objectives or clear the opposing units with at least one tank left.",
         (
             ("1 / 2", "Choose advance or flank."),
-            ("3 / 4", "Choose defend or artillery."),
+            ("3 / 4", "Defend costs one tank. Artillery has two charges per game."),
+            ("Draw", "Both sides lose their last unit on the same turn."),
             ("Example", "Type 3 for DEFEND. Check the counters after each phase."),
         ),
     ),
@@ -137,13 +151,15 @@ GUIDES = {
         ),
     ),
     "THEATERWIDE TACTICAL WARFARE": Guide(
-        "Keep the three control bars above zero as the days pass.",
+        "Hold all three fronts for 10 days. Finish with at least 25% on each to win.",
         (
             ("N / C / S", "Choose the north, center or south bar."),
             ("Amount", "Type a whole number in the range shown at the next prompt."),
+            ("Reserves", "One point adds 1% up to 100%. Recover 20 each day."),
+            ("Results", "Zero loses immediately. Survive below the goal for a draw."),
             ("Example", "Type C, press Enter, then type 10 if you have enough reserves."),
         ),
-        "Type Q at the front selection prompt. An amount of 0 still uses a turn.",
+        "Type MENU to leave at either prompt. An amount of 0 still uses a turn.",
     ),
     "THEATERWIDE BIOTOXIC AND CHEMICAL WARFARE": Guide(
         "Consider the consequences of three fictional decisions.",
@@ -163,6 +179,6 @@ GUIDES = {
             ("LAUNCH", "Request the simulation. A separate question asks you to confirm."),
             ("Y / N", "At confirmation, Y starts the sequence and N cancels it."),
         ),
-        "Type ABORT to leave. At the confirmation prompt, type N first.",
+        "Type MENU to leave, even at confirmation. ABORT also works at COMMAND.",
     ),
 }

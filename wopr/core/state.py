@@ -14,6 +14,7 @@ class GameState(Enum):
     LOGIN = auto()
     AUTHENTICATE = auto()
     GREETING = auto()
+    MAIN_MENU = auto()
     GAME_LIST = auto()
     GAME_SELECT = auto()
     PLAYING = auto()
@@ -50,14 +51,15 @@ class WOPRStateMachine:
         GameState.CONNECTED: {GameState.LOGIN},
         GameState.LOGIN: {GameState.AUTHENTICATE},
         GameState.AUTHENTICATE: {GameState.LOGIN, GameState.GREETING},
-        GameState.GREETING: {GameState.GAME_LIST},
-        GameState.GAME_LIST: {GameState.GAME_SELECT, GameState.PLAYING, GameState.EXIT},
+        GameState.GREETING: {GameState.MAIN_MENU, GameState.GAME_LIST},
+        GameState.MAIN_MENU: {GameState.GAME_LIST, GameState.PLAYING, GameState.EXIT},
+        GameState.GAME_LIST: {GameState.MAIN_MENU, GameState.GAME_SELECT, GameState.PLAYING, GameState.EXIT},
         GameState.GAME_SELECT: {GameState.PLAYING, GameState.GAME_LIST},
-        GameState.PLAYING: {GameState.GAME_OVER, GameState.GAME_LIST, GameState.LEARNING},
+        GameState.PLAYING: {GameState.GAME_OVER, GameState.MAIN_MENU, GameState.GAME_LIST, GameState.LEARNING},
         GameState.GAME_OVER: {GameState.GAME_LIST, GameState.LEARNING},
         GameState.LEARNING: {GameState.SCENARIOS},
         GameState.SCENARIOS: {GameState.WISDOM},
-        GameState.WISDOM: {GameState.GAME_LIST, GameState.EXIT},
+        GameState.WISDOM: {GameState.MAIN_MENU, GameState.GAME_LIST, GameState.EXIT},
         GameState.EXIT: set(),
     }
 

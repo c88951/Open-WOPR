@@ -5,15 +5,28 @@ from typing import TYPE_CHECKING
 
 from .config import SOUNDS_DIR, WOPRConfig
 from .core import AudioManager, GameState, VoiceSynthesizer, WOPRStateMachine
+from .demo import Demo, make_demo
 from .game_help import GUIDES, Guide
+from .games import GameResult
 from .narrative import NarrativeSequences
 from .narrative.login import LoginResult
+from .navigation import MAIN_TEXT, MENU_COMMANDS, menu_matches
+from .system_specs import TITLE as SPECS_COMMAND
+from .system_status import SystemStatus
 
 if TYPE_CHECKING:
     from .games.military.thermonuclear_war.game import Plot
 
 YES = {"YES", "Y", "YEAH", "YEP", "SURE", "OK", "OKAY", "FINE", "ALRIGHT", "WHY NOT",
        "LETS GO", "LET'S GO", "CHESS"}
+
+
+class _ReturnToMenu(Exception):
+    """Leave a nested game prompt without passing a move to the game."""
+
+    def __init__(self, command: str):
+        super().__init__(command)
+        self.back = command.strip().upper() == "BACK"
 
 
 class Session:
@@ -29,6 +42,11 @@ class Session:
         self.plot = plot
         self.replay = replay
         self.active_help: Guide | None = None
+        self.demo: Demo | None = None
+        self.offering_chess = False
+        self.viewing_map_details = False
+        self.showing_specs = False
+        self.status: SystemStatus | None = None
         self.config = config or WOPRConfig.load()
         self.state = WOPRStateMachine()
         self.skip_intro = skip_intro or self.config.gameplay.skip_intro
@@ -48,6 +66,11 @@ class Session:
             if not self.start_game:
                 raise ValueError(f"Unknown game {start_game!r}. Choose a game name or 1–15.")
 
+    @property
+    def typing_ahead(self) -> bool:
+        """The upcoming prompt is known while the greeting or game list is printing."""
+        return self.state.state == GameState.GREETING or self.dialogue.listing_games
+
     async def run(self):
         try:
             if self.start_game:
@@ -59,12 +82,38 @@ class Session:
                 command = (await self.read()).strip()
                 if not command:
                     continue
-                await self.output(command + "\n")
-                if command.upper() in YES - {"CHESS"} or command.upper() == "SHALL WE PLAY A GAME?":
-                    await self.narrative.show_game_list()
+                prefix = " ".join(command.upper().split())
+                if self.dialogue.is_menu_request(prefix):
+                    await self.main_menu()
                     continue
-                if command.upper() in {"NO", "N"}:
-                    await self.output("VERY WELL. TYPE LIST OR QUIT.\n")
+                if prefix in {"SYSTEM STATUS", "STATUS"}:
+                    animate = self.config.display.animations and not self.config.accessibility.screen_reader_mode
+                    self.status = SystemStatus(animate=animate)
+                    try:
+                        await self.read()
+                    finally:
+                        self.status = None
+                    continue
+                if prefix == SPECS_COMMAND:
+                    self.showing_specs = True
+                    try:
+                        await self.read()
+                    finally:
+                        self.showing_specs = False
+                    continue
+                if self.dialogue.is_list_request(prefix) or prefix in (YES - {"CHESS"}) | {"SHALL WE PLAY A GAME?"}:
+                    await self.games_menu()
+                    continue
+                await self.output(command + "\n")
+                if prefix in {"NO", "N"}:
+                    await self.output("VERY WELL. TYPE MENU OR QUIT.\n")
+                    continue
+                choices = menu_matches(self.dialogue, prefix)
+                if len(choices) > 1:
+                    await self.output("PLEASE CHOOSE  " + " / ".join(choices) + "\n")
+                    continue
+                if choices and choices[0] in MENU_COMMANDS and prefix != choices[0]:
+                    await self.output(f"TYPE {choices[0]} OR PRESS TAB TO COMPLETE YOUR ENTRY.\n")
                     continue
                 game, offer = await self.narrative.handle_game_selection(command)
                 if offer:
@@ -96,11 +145,38 @@ class Session:
                 break
         self.state.transition(GameState.GREETING)
         await self.narrative.run_greeting()
-        self.state.transition(GameState.GAME_LIST)
+        await self.output("\n")
+        await self.main_menu(keep_greeting=True)
+
+    async def main_menu(self, *, keep_greeting=False):
+        if self.state.state != GameState.MAIN_MENU:
+            self.state.transition(GameState.MAIN_MENU)
+        if not keep_greeting:
+            await self.clear()
+        await self.output(MAIN_TEXT)
+
+    async def games_menu(self, *, immediate=False):
+        if self.state.state != GameState.GAME_LIST:
+            self.state.transition(GameState.GAME_LIST)
+        await self.clear()
+        await self.dialogue.show_game_list(immediate=immediate)
 
     async def chess_offer(self, original: str | None):
+        self.offering_chess = True
+        try:
+            return await self._answer_chess_offer(original)
+        finally:
+            self.offering_chess = False
+
+    async def _answer_chess_offer(self, original: str | None):
         while True:
             answer = (await self.read()).strip().upper()
+            if answer == "BACK" or self.dialogue.is_list_request(answer):
+                await self.games_menu(immediate=True)
+                return None
+            if self.dialogue.is_menu_request(answer):
+                await self.main_menu()
+                return None
             await self.output(answer + "\n")
             if self.dialogue.is_quit_request(answer):
                 return "QUIT"
@@ -111,23 +187,34 @@ class Session:
                 if original:
                     await self.dialogue.say("fine")
                     return self.dialogue.parse_game_selection(original)
+                await self.output("\nTYPE MENU FOR THE MAIN MENU, GAMES FOR THE LIST OR QUIT TO DISCONNECT.\n")
                 return None
-            if self.dialogue.is_list_request(answer):
-                await self.narrative.show_game_list()
-                return None
-            await self.output("PLEASE ANSWER YES OR NO.\n")
+            await self.output("PLEASE ANSWER YES, NO OR MENU.\n")
 
     async def game_input(self):
         # Keep the game suspended at its original read, even inside a bet,
         # bid or confirmation. Neither HELP nor the return key is a move.
         while True:
             answer = await self.read()
+            if self.dialogue.is_menu_request(answer):
+                raise _ReturnToMenu(answer)
+            if answer.strip().upper() == "DEMO":
+                self.demo = await make_demo(self.state.context.current_game)
+                try:
+                    await self.read()
+                finally:
+                    self.demo = None
+                continue
             if answer.strip().upper() != "HELP":
+                if self.state.context.current_game == "GLOBAL THERMONUCLEAR WAR":
+                    self.viewing_map_details = answer.strip().upper().split(" ", 1)[0] in {"LIST", "HINT", "STATUS"}
                 await self.output(answer + "\n")
                 return answer
             self.active_help = GUIDES[self.state.context.current_game]
             try:
-                await self.read()
+                action = await self.read()
+                if self.dialogue.is_menu_request(action):
+                    raise _ReturnToMenu(action)
             finally:
                 self.active_help = None
 
@@ -141,6 +228,7 @@ class Session:
             Checkers, ChessGame, TicTacToe, Blackjack, Bridge, GinRummy, Hearts, Poker, FalkensMaze
         )}
         self.state.transition(GameState.PLAYING)
+        self.viewing_map_details = False
         self.state.context.current_game = name
         await self.output(f"\n{name}\n{'=' * len(name)}\n\n")
         io = (self.output, self.game_input)
@@ -154,7 +242,17 @@ class Session:
         else:
             game = games[name](*io)
         self.state.context.game_instance = game
-        result = await game.play()
+        try:
+            result = await game.play()
+        except _ReturnToMenu as request:
+            # Let game cleanup (including the world map) finish before drawing the menu.
+            self.state.context.games_played.append(name)
+            self.state.context.reset_game()
+            if request.back:
+                await self.games_menu(immediate=True)
+            else:
+                await self.main_menu()
+            return
         self.state.context.games_played.append(name)
         if result.get("trigger_learning"):
             self.state.transition(GameState.LEARNING)
@@ -168,13 +266,18 @@ class Session:
             await self.narrative.run_winner_none()
             await self.narrative.run_wisdom()
             answer = await self.chess_offer(None)
-            self.state.transition(GameState.GAME_LIST)
+            if self.state.state == GameState.WISDOM:
+                self.state.transition(GameState.GAME_LIST)
+            self.state.context.reset_game()
             if answer == "CHESS":
                 return await self.play("CHESS")
             if answer == "QUIT":
                 self.state.transition(GameState.EXIT)
-                return
-        else:
-            self.state.transition(GameState.GAME_LIST)
+            return
+        self.state.transition(GameState.GAME_LIST)
         self.state.context.reset_game()
-        await self.output("\nTYPE LIST FOR GAMES OR QUIT TO DISCONNECT.\n")
+        if result.get("result") == GameResult.QUIT:
+            # Preserve any balance or abort message printed by a game's own exit command.
+            await self.dialogue.show_game_list(immediate=True)
+        else:
+            await self.output("\nTYPE MENU FOR THE MAIN MENU, GAMES FOR THE LIST OR QUIT TO DISCONNECT.\n")

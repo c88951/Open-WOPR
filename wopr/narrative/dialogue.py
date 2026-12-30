@@ -100,6 +100,7 @@ class WOPRDialogue:
         self._output = output_callback
         self._voice = voice_synthesizer
         self._typing_speed = typing_speed
+        self.listing_games = False
 
     async def _display(self, text: str, typing: bool = True) -> None:
         """Display text with optional typing effect."""
@@ -130,50 +131,44 @@ class WOPRDialogue:
         else:
             await show_line()
 
-    async def show_game_list(self) -> None:
-        """Display the list of available games."""
-        await self._display("\n")
-        for i, game in enumerate(self.GAME_LIST, 1):
-            await self._display(f"  {i:2}. {game}\n", typing=False)
-            await asyncio.sleep(0.05)
-        await self._display("\n")
-
-    def parse_game_selection(self, user_input: str) -> str | None:
-        """Parse user input to determine game selection.
-
-        Args:
-            user_input: Raw user input
-
-        Returns:
-            Game name if valid, None if not recognized
-        """
-        user_input = user_input.strip().upper()
-
-        # Empty input is not valid
-        if not user_input:
-            return None
-
-        if user_input == "WAR":
-            return "GLOBAL THERMONUCLEAR WAR"
-
-        # Check for direct game name match
-        for game in self.GAME_LIST:
-            if game == user_input:
-                return game
-
-        # Check for partial match (requires at least 2 characters)
-        if len(user_input) >= 2:
-            for game in self.GAME_LIST:
-                if user_input in game or game.startswith(user_input):
-                    return game
-
-        # Check for numbered selection (1-15)
+    async def show_game_list(self, *, immediate: bool = False) -> None:
+        """Keep the initial reveal, but return to the menu without a delay."""
+        lines = ["GAMES    /    MENU  RETURN    HELP  COMMANDS\n"]
+        lines.extend(f"  {i:2}. {game}\n" for i, game in enumerate(self.GAME_LIST, 1))
+        lines.append("SELECT A GAME BY NUMBER OR NAME: ")
+        if immediate:
+            await self._display("".join(lines), typing=False)
+            return
+        self.listing_games = True
         try:
-            num = int(user_input)
-            if 1 <= num <= len(self.GAME_LIST):
-                return self.GAME_LIST[num - 1]
-        except ValueError:
-            pass
+            await self._display(lines[0], typing=False)
+            for line in lines[1:-1]:
+                await self._display(line, typing=False)
+                await asyncio.sleep(0.05)
+            await self._display(lines[-1], typing=False)
+        finally:
+            self.listing_games = False
+
+    @staticmethod
+    def _name_key(name: str) -> str:
+        """Match titles with or without spaces, hyphens and apostrophes."""
+        return "".join(name.upper().split()).translate(str.maketrans("", "", "'’-"))
+
+    def game_matches(self, user_input: str, *, titles_only: bool = False) -> tuple[str, ...]:
+        """Resolve menu numbers, titles and shortcuts without guessing between games."""
+        prefix = " ".join(user_input.upper().split())
+        key = self._name_key(prefix)
+        if not key:
+            return ()
+        if prefix.isascii() and prefix.isdecimal() and len(prefix) <= 2:
+            number = int(prefix)
+            if 1 <= number <= len(self.GAME_LIST):
+                return (self.GAME_LIST[number - 1],)
+
+        titles = (*self.GAME_LIST, "TIC-TAC-TOE")
+        names = tuple(name for name in titles if self._name_key(name).startswith(key))
+        if names or titles_only or len(key) < 2:
+            return names
 
         # Common abbreviations and misspellings
         abbreviations = {
@@ -237,28 +232,24 @@ class WOPRDialogue:
             "CAS": "AIR-TO-GROUND ACTIONS",  # Close Air Support
             # Theaterwide Tactical
             "TACTICAL": "THEATERWIDE TACTICAL WARFARE",
-            "THEATER": "THEATERWIDE TACTICAL WARFARE",
-            "THEATERWIDE": "THEATERWIDE TACTICAL WARFARE",
             # Biotoxic
             "BIOTOXIC": "THEATERWIDE BIOTOXIC AND CHEMICAL WARFARE",
             "CHEMICAL": "THEATERWIDE BIOTOXIC AND CHEMICAL WARFARE",
             "NBC": "THEATERWIDE BIOTOXIC AND CHEMICAL WARFARE",
             "CHEM": "THEATERWIDE BIOTOXIC AND CHEMICAL WARFARE",
         }
-        if user_input in abbreviations:
-            return abbreviations[user_input]
+        if prefix in abbreviations:
+            return (abbreviations[prefix],)
+        # Prefer whole names above. For example, CHE must not include CHEMICAL.
+        aliases = {game for alias, game in abbreviations.items() if self._name_key(alias).startswith(key)}
+        return tuple(name for name in titles if name in aliases or key in self._name_key(name))
 
-        # Fuzzy match: check if input is close to any game name (missing apostrophe, etc.)
-        normalized_input = user_input.replace("'", "").replace("-", " ").replace("  ", " ")
-        for game in self.GAME_LIST:
-            normalized_game = game.replace("'", "").replace("-", " ")
-            if normalized_input == normalized_game:
-                return game
-            # Also check if normalized input starts with normalized game word
-            if normalized_game.startswith(normalized_input) and len(normalized_input) >= 3:
-                return game
-
-        return None
+    def parse_game_selection(self, user_input: str) -> str | None:
+        """Never launch the first game in an ambiguous list."""
+        if len(user_input.strip()) < 2 and not user_input.strip().isdecimal():
+            return None
+        games = self.game_matches(user_input)
+        return games[0] if len(games) == 1 else None
 
     async def handle_game_request(self, game_name: str) -> tuple[str | None, bool]:
         """Handle a game selection request.
@@ -288,6 +279,11 @@ class WOPRDialogue:
         await asyncio.sleep(1.5)
         await self.say("nice_chess")
 
+    @staticmethod
+    def is_menu_request(user_input: str) -> bool:
+        """These commands also work inside games, where LIST may have another meaning."""
+        return " ".join(user_input.upper().split()) in {"MENU", "MAIN MENU", "BACK"}
+
     def is_list_request(self, user_input: str) -> bool:
         """Check if user is requesting the game list."""
         user_input = user_input.strip().upper()
@@ -312,7 +308,9 @@ class WOPRDialogue:
 ║                                                              ║
 ║  AVAILABLE COMMANDS:                                         ║
 ║                                                              ║
-║    LIST          - Display available games                   ║
+║    MENU          - Return to the main menu                   ║
+║    GAMES or LIST - Display available games                   ║
+║    SYSTEM STATUS - Monitor WOPR and its cooling system       ║
 ║    <GAME NAME>   - Start a game (e.g., CHESS)               ║
 ║    <NUMBER>      - Start game by number (1-15)              ║
 ║    QUIT          - Disconnect from system                    ║
@@ -325,8 +323,9 @@ class WOPRDialogue:
 ║                                                              ║
 ║  DURING GAMES:                                               ║
 ║                                                              ║
-║    Most games accept Q or QUIT to exit                       ║
-║    Each game will display its own instructions               ║
+║    MENU          - Leave the game and show the main menu     ║
+║    HELP          - Read instructions, then Enter to resume   ║
+║    DEMO          - Watch an example, then Escape to return   ║
 ║                                                              ║
 ║  TIP: Try asking "SHALL WE PLAY A GAME?"                    ║
 ║                                                              ║

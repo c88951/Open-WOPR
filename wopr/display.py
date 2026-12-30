@@ -1,12 +1,15 @@
 """Vector plotting surface and CRT text. All coordinates use a 1280 by 800 glass area."""
 
 import json
+import textwrap
 from datetime import datetime, timezone
 
 import pygame as pg
 
-from .config import MAPS_DIR
-from .game_help import RETURN_HINT, Guide
+from . import system_specs
+from .config import ASSETS_DIR, MAPS_DIR
+from .game_help import DEMO_HINT, MENU_HINT, RETURN_HINT, Guide
+from .navigation import MAIN_OPTIONS, preview
 
 SIZE = (1280, 800)
 GLASS = (3, 10, 15)
@@ -70,6 +73,11 @@ class Display:
         self.ink = {"amber": AMBER, "white": (225, 233, 235)}.get(config.color_scheme, MINT)
         self.font_path = pg.font.match_font("menlo,consolas,dejavusansmono,liberationmono,couriernew")
         self._fonts = {}
+        self._cabinet = None
+        self._cabinet_fallback = False
+        self.controls: dict[str, pg.Rect] = {}
+        self.hovered = None
+        self.fullscreen = False
         self.screen = pg.Surface(SIZE)
         self.title = self.make_title()
         self.chart = self.make_chart()
@@ -145,13 +153,41 @@ class Display:
         self.label(status, 1035, 30, color, 16, "right")
         self.label(datetime.now(timezone.utc).strftime("%H:%M:%S UTC"), 1240, 30, ICE, 16, "right")
 
-    def footer(self, hint="", *, action=None):
+    def _button(self, key, label, x, color, *, right=False, y=760):
+        width = self.font(17).size(label)[0] + 24
+        rect = pg.Rect(x - width if right else x, y, width, 33)
+        self.controls[key] = rect
+        hover = self.hovered == key
+        pg.draw.rect(self.screen, color if hover else (7, 25, 33), rect, border_radius=4)
+        pg.draw.rect(self.screen, color if hover else RULE, rect, 1, border_radius=4)
+        self.label(label, rect.centerx, rect.centery, GLASS if hover else color, 17, "centerx")
+        return rect
+
+    def navigation(self, choices):
+        """Preview completions next to the input without changing the command."""
+        back = self._button("back", "ESC  BACK", 1240, ICE, right=True, y=707)
+        text = preview(choices, 21) or "COMPLETE"
+        self._button("tab", f"TAB  {text}", back.left - 10, MINT if len(choices) == 1 else FAINT,
+                     right=True, y=707)
+
+    def footer(self, hint="", *, actions=(), scroll=False):
+        """Draw controls and record their exact bounds on the logical canvas."""
         pg.draw.line(self.screen, RULE, (38, 754), (1242, 754))
-        if action:
-            self.label(action, 40, 776, AMBER, 17)
+        self.controls.clear()
+        x = 40
+        for key, label in actions:
+            x = self._button(key, label, x, AMBER).right + 10
         if hint:
-            self.label(hint, 392 if action else 40, 776, FAINT, 15)
-        self.label("F11  FULL SCREEN     CTRL+Q  EXIT", 1240, 776, FAINT, 15, "right")
+            self.label(hint, x, 776, FAINT, 15)
+        close = self._button("exit", "CTRL+Q  EXIT", 1240, ICE, right=True)
+        mode = "F11  WINDOWED" if self.fullscreen else "F11  FULL SCREEN"
+        toggle = self._button("fullscreen", mode, close.left - 10, ICE, right=True)
+        if scroll:
+            buttons = (("up", "PGUP  UP"), ("down", "PGDN  DOWN"), ("live", "END  LIVE"))
+            width = sum(self.font(17).size(label)[0] + 24 for _, label in buttons) + 20
+            x = (x + toggle.left - width) // 2
+            for key, label in buttons:
+                x = self._button(key, label, x, MINT).right + 10
 
     def draw_help(self, game: str, guide: Guide, prompt: str):
         self.screen.fill(GLASS)
@@ -165,10 +201,152 @@ class Display:
             self.label(command, 68, y, AMBER, 21)
             self.label(description, 356, y, MINT, 20)
         pg.draw.line(self.screen, RULE, (68, 600), (1212, 600))
-        self.label(guide.leave, 68, 639, ICE, 19)
+        self.label(guide.leave, 68, 626, ICE, 19)
+        self.label(DEMO_HINT, 68, 657, ICE, 19)
         self.label("CURRENT PROMPT", 68, 706, FAINT, 17)
         self.label(prompt.strip(), 277, 706, MINT, 19)
-        self.footer(action=RETURN_HINT)
+        self.footer(actions=(("return", RETURN_HINT), ("back", "ESC  BACK"), ("menu", MENU_HINT)))
+
+    def draw_main_menu(self, choices):
+        """Menu rows share the same click handling as the footer controls."""
+        self.label("MAIN MENU", 215, 150, MINT, 42)
+        self.label("SHALL WE PLAY A GAME?", 1065, 153, ICE, 21, "right")
+        pg.draw.line(self.screen, RULE, (215, 200), (1065, 200))
+        for i, (command, detail) in enumerate(MAIN_OPTIONS):
+            key = command.lower().replace(" ", "_")
+            y = 253 + i * 84
+            rect = pg.Rect(215, y - 34, 850, 68)
+            self.controls[key] = rect
+            selected = self.hovered == key or command in choices
+            color = AMBER if selected else MINT
+            if selected:
+                pg.draw.rect(self.screen, (26, 32, 31), rect)
+                pg.draw.rect(self.screen, AMBER, (215, rect.top, 3, 68))
+            self.label(">", 236, y, color if selected else FAINT, 24)
+            self.label(command, 278, y, color, 26)
+            self.label(detail.upper(), 1039, y, ICE if selected else FAINT, 19, "right")
+        pg.draw.line(self.screen, RULE, (215, 558), (1065, 558))
+        self.label("TYPE A COMMAND OR CLICK AN OPTION", 215, 601, ICE, 17)
+        self.label("2400 BAUD", 1065, 601, FAINT, 17, "right")
+
+    def _draw_cabinet(self, frame, status=None):
+        page = self.screen
+        pg.draw.rect(page, (4, 15, 24), frame)
+        grid = (8, 30, 41) if status else GRID
+        for offset in range(16, frame.width, 32):
+            pg.draw.line(page, grid, (frame.left + offset, frame.top), (frame.left + offset, frame.bottom))
+            pg.draw.line(page, grid, (frame.left, frame.top + offset), (frame.right, frame.top + offset))
+        pg.draw.rect(page, RULE, frame, 1)
+        for corner in (frame.topleft, frame.topright, frame.bottomleft, frame.bottomright):
+            cross(page, FAINT, corner, 8)
+        if self._cabinet is None:
+            try:
+                self._cabinet = pg.image.load(ASSETS_DIR / "wopr.png")
+                # Leave headroom for the CRT glow so the cabinet lettering stays legible.
+                self._cabinet.set_alpha(150)
+            except (OSError, pg.error):
+                self._cabinet_fallback = True
+                self._cabinet = pg.Surface(frame.size, pg.SRCALPHA)
+                for i, line in enumerate(system_specs.CABINET.splitlines()):
+                    self.label(line, 42, 143 + 27 * i, MINT, 22, surface=self._cabinet)
+        rect = self._cabinet.get_rect(center=frame.center)
+        page.blit(self._cabinet, rect)
+        if status and not self._cabinet_fallback:
+            self._draw_lamps(rect, status)
+
+    def _draw_lamps(self, rect, status):
+        """Map bulbs onto the sloped panels in art/wopr.svg at native resolution."""
+        colors = ((58, 23, 22), (168, 46, 16), (245, 98, 24), (255, 191, 81))
+        bits = status.register
+
+        def bulb(x, y, level, radius=4):
+            center = rect.left + round(x), rect.top + round(y)
+            pg.draw.circle(self.screen, colors[0], center, radius + 1)
+            if level:
+                pg.draw.circle(self.screen, colors[level], center, radius)
+            if level >= 2:
+                pg.draw.circle(self.screen, (255, 233, 146) if level == 3 else AMBER, center, radius - 2)
+
+        # The bright column travels across the main matrix. The low bits of
+        # each register row shift more slowly in the opposite direction.
+        for row in range(5):
+            for col in range(17):
+                x = 11 * col
+                sweep = (status.cycle - col - row // 2) % 21
+                register = bits >> ((row * 7 + col) % 31)
+                level = 3 - sweep if sweep < 3 else register & 3
+                bulb(145 + x, 241 + 11 * row - .2 * x, level)
+        for row in range(3):
+            for col in range(4):
+                i = 4 * row + col
+                for bank in range(2):
+                    bit = (bits >> (12 * bank + i)) & 1
+                    x = 19 + 57 * bank + 10 * col
+                    bulb(356 + x, 167 + 10 * row - .2 * x, bit * 3)
+                    x = 10 * col + 2 * bank
+                    bulb(84 + .83 * x, 225 + .29 * x + 10 * row + 25 * bank, 1 + 2 * bit, 3)
+                    bulb(27 + 6.5 * col, 186 + 2.4 * col + 8 * row + 19.2 * bank, 2 * bit, 3)
+
+    def draw_system_status(self, status):
+        page = self.screen
+        page.fill(GLASS)
+        self.header("SYSTEM STATUS", "ONLINE", MINT)
+        self.label("WOPR", 60, 101, MINT, 37)
+        self.label(system_specs.NAME, 605, 102, ICE, 19, "right")
+        self._draw_cabinet(pg.Rect(60, 144, 544, 544), status)
+        self.label("DATA REGISTER", 60, 718, ICE, 15)
+        for bit in range(32):
+            on = status.register & (1 << (31 - bit))
+            pg.draw.rect(page, AMBER if on else RULE, (203 + 12 * bit + 7 * (bit // 8), 711, 8, 14))
+
+        self.label("CPU UTILIZATION", 656, 102, ICE, 21)
+        self.label(f"{status.cpu}%", 1220, 98, MINT, 37, "right")
+        plot = pg.Rect(658, 144, 560, 146)
+        pg.draw.rect(page, (4, 15, 24), plot)
+        for n in range(13):
+            x = plot.left + round(plot.width * n / 12)
+            pg.draw.line(page, RULE if n % 2 == 0 else GRID, (x, plot.top), (x, plot.bottom))
+        for n in range(5):
+            y = plot.top + round(plot.height * n / 4)
+            pg.draw.line(page, RULE if n % 2 == 0 else GRID, (plot.left, y), (plot.right, y))
+        trace = [(plot.left + round(plot.width * i / 60), plot.bottom - round(load * plot.height / 100))
+                 for i, load in enumerate(status.history)]
+        for x, y in trace:
+            pg.draw.line(page, (12, 59, 53), (x, y), (x, plot.bottom - 1))
+        pg.draw.lines(page, MINT, False, trace, 2)
+        pg.draw.aalines(page, MINT, False, trace)
+        pg.draw.circle(page, AMBER, trace[-1], 5)
+        self.label("-30 SEC", 658, 308, FAINT, 15)
+        self.label("-15 SEC", plot.centerx, 308, FAINT, 15, "centerx")
+        self.label("NOW", 1218, 308, FAINT, 15, "right")
+        for group, title in enumerate(("PROCESSOR  /  I/O", "POWER  /  COOLING")):
+            y = 350 + group * 209
+            self.label(title, 658, y, AMBER, 17)
+            pg.draw.line(page, RULE, (856, y), (1218, y))
+            for row, (label, value) in enumerate(status.readings[group * 4:group * 4 + 4]):
+                line = y + (row + 1) * 39
+                self.label(label, 658, line, ICE, 19)
+                self.label(value, 1218, line, MINT, 21, "right")
+        self.footer("SIMULATED READINGS", actions=(("return", "ENTER  RETURN"), ("back", "ESC  BACK")))
+
+    def draw_system_specs(self):
+        """Show the same cabinet used by the application icon at its native size."""
+        page = self.screen
+        page.fill(GLASS)
+        self.header(system_specs.TITLE, "ONLINE", MINT)
+        frame = pg.Rect(60, 110, 544, 544)
+        self._draw_cabinet(frame)
+        self.label("FIG. 01    /    COMPUTER CABINET", frame.centerx, 691, ICE, 16, "centerx")
+
+        self.label("WOPR", 666, 155, MINT, 64)
+        self.label(system_specs.NAME, 669, 222, ICE, 24)
+        pg.draw.line(page, RULE, (668, 260), (1216, 260))
+        for i, (field, value) in enumerate(system_specs.FIELDS):
+            y = 308 + i * 65
+            self.label(field, 669, y, FAINT, 18)
+            self.label(value, 863, y, AMBER if field == "CALL SIGN" else MINT, 21)
+        pg.draw.line(page, RULE, (668, 678), (1216, 678))
+        self.footer(actions=(("return", system_specs.RETURN), ("back", "ESC  BACK")))
 
     def draw_title(self, now):
         self.screen.blit(self.title, (0, 0))
@@ -190,9 +368,37 @@ class Display:
             pg.draw.rect(self.screen, AMBER, (795, 681, 12, 23))
         self.footer("WOPR   /   REMOTE ACCESS TERMINAL")
 
-    def draw_chess(self, board, message):
+    def draw_demo(self, demo):
         self.screen.fill(GLASS)
-        self.header("CHESS", "YOUR MOVE" if board.turn else "THINKING", MINT)
+        self.header("DEMO  /  " + demo.name, demo.status, AMBER)
+        frame = demo.frame
+        if frame.board is not None:
+            self._chess_board(frame.board)
+        else:
+            lines = frame.body.strip("\n").splitlines()
+            size = min(30, 1010 // max(map(len, lines)), 560 // len(lines) - 2)
+            y = 373 - (len(lines) - 1) * (size + 2) // 2
+            x = 375 - max(self.font(size).size(line)[0] for line in lines) // 2
+            for line in lines:
+                if line:
+                    self.label(line, x, y, self.ink, size)
+                y += size + 2
+        pg.draw.line(self.screen, RULE, (728, 100), (728, 655))
+        self.label("EXAMPLE     " + demo.progress, 770, 145, ICE, 19)
+        pg.draw.rect(self.screen, RULE, (770, 179, 430, 4))
+        pg.draw.rect(self.screen, MINT, (770, 179, 430 * (demo.index + 1) // len(demo.frames), 4))
+        self.label(frame.actor, 770, 255, MINT, 23)
+        self.label(frame.command, 770, 313, AMBER, min(34, 680 // len(frame.command)))
+        for n, line in enumerate(textwrap.wrap(frame.lesson, width=34)):
+            self.label(line, 770, 399 + n * 31, ICE, 21)
+        self.label("YOUR GAME IS ON HOLD", 770, 630, FAINT, 18)
+        self.label("> " + demo.entry if demo.entry else "ESC OR TYPE STOP TO RETURN", 55, 718, ICE, 18)
+        actions = (("step", "ENTER  RETURN"),) if demo.done else (
+            ("hold", "SPACE  RESUME" if demo.paused else "SPACE  PAUSE"), ("step", "ENTER  STEP")
+        )
+        self.footer(actions=(*actions, ("back", "ESC  BACK")))
+
+    def _chess_board(self, board):
         last = board.peek() if board.move_stack else None
         for row in range(8):
             self.label(str(8 - row), 68, 133 + 70 * row, FAINT, 18, "centerx")
@@ -209,13 +415,19 @@ class Display:
                     if self.font(46).metrics(symbol)[0] is None:
                         symbol = piece.symbol()
                     self.label(symbol, *rect.center, MINT if piece.color else AMBER, 46, "centerx")
+
+    def draw_chess(self, board, message):
+        self.screen.fill(GLASS)
+        self.header("CHESS", "YOUR MOVE" if board.turn else "THINKING", MINT)
+        self._chess_board(board)
+        last = board.peek() if board.move_stack else None
         self.label("WHITE   /   YOU", 757, 158, MINT, 22)
         self.label("BLACK   /   WOPR", 757, 208, AMBER, 22)
         if last:
             self.label(f"LAST MOVE    {last.uci().upper()}", 757, 305, ICE, 23)
         if message:
             self.label(message, 757, 359, AMBER, 23)
-        self.label("ENTER MOVE    e2e4  /  Nf3", 757, 506, ICE, 20)
+        self.label("ENTER MOVE    E2E4  /  Nf3", 757, 506, ICE, 20)
         self.label("CASTLE        O-O  /  O-O-O", 757, 547, ICE, 20)
         self.label("RESIGN        QUIT", 757, 609, FAINT, 18)
 

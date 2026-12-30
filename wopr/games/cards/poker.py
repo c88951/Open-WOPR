@@ -1,8 +1,7 @@
 """Five-card draw poker game."""
 
-from typing import Any
-import random
 from collections import Counter
+from typing import Any
 
 from ..base import CardGame, GameResult
 
@@ -30,7 +29,7 @@ Commands:
   QUIT           - Leave the game
 """
 
-    HAND_RANKS = [
+    HAND_RANKS = (
         "HIGH CARD",
         "ONE PAIR",
         "TWO PAIR",
@@ -41,7 +40,7 @@ Commands:
         "FOUR OF A KIND",
         "STRAIGHT FLUSH",
         "ROYAL FLUSH",
-    ]
+    )
 
     def __init__(self, *args, starting_chips: int = 100, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -65,46 +64,36 @@ Commands:
             return int(rank)
 
     def _evaluate_hand(self, hand: list[tuple[str, str]]) -> tuple[int, list[int]]:
-        """Evaluate a poker hand. Returns (rank_index, tiebreaker_values)."""
-        ranks = sorted([self._rank_value(c[0]) for c in hand], reverse=True)
-        suits = [c[1] for c in hand]
-        rank_counts = Counter(ranks)
-        most_common = rank_counts.most_common()
+        """Return the hand category and ranks in showdown comparison order."""
+        counts = Counter(self._rank_value(rank) for rank, _ in hand)
+        # Larger groups come first. Two pair compares high pair, low pair, then kicker.
+        ranks = sorted(counts, key=lambda rank: (counts[rank], rank), reverse=True)
+        match [counts[rank] for rank in ranks]:
+            case [4, 1]:
+                return 7, ranks  # Four of a kind
+            case [3, 2]:
+                return 6, ranks  # Full house
+            case [3, 1, 1]:
+                return 3, ranks  # Three of a kind
+            case [2, 2, 1]:
+                return 2, ranks  # Two pair
+            case [2, 1, 1, 1]:
+                return 1, ranks  # One pair
 
-        is_flush = len(set(suits)) == 1
-        is_straight = (max(ranks) - min(ranks) == 4 and len(set(ranks)) == 5) or \
-                      ranks == [14, 5, 4, 3, 2]  # Wheel
-
-        if is_straight and ranks == [14, 5, 4, 3, 2]:
-            ranks = [5, 4, 3, 2, 1]  # Ace-low straight
-
+        # Five distinct ranks. An ace plays low only in a five-high straight.
+        if ranks == [14, 5, 4, 3, 2]:
+            ranks = [5, 4, 3, 2, 1]
+        is_straight = ranks[0] - ranks[-1] == 4
+        is_flush = len({suit for _, suit in hand}) == 1
         if is_straight and is_flush:
-            if ranks == [14, 13, 12, 11, 10]:
-                return (9, ranks)  # Royal flush
-            return (8, ranks)  # Straight flush
-
-        if most_common[0][1] == 4:
-            return (7, ranks)  # Four of a kind
-
-        if most_common[0][1] == 3 and most_common[1][1] == 2:
-            return (6, ranks)  # Full house
-
+            if ranks[0] == 14:
+                return 9, ranks  # Royal flush
+            return 8, ranks  # Straight flush
         if is_flush:
-            return (5, ranks)  # Flush
-
+            return 5, ranks
         if is_straight:
-            return (4, ranks)  # Straight
-
-        if most_common[0][1] == 3:
-            return (3, ranks)  # Three of a kind
-
-        if most_common[0][1] == 2 and most_common[1][1] == 2:
-            return (2, ranks)  # Two pair
-
-        if most_common[0][1] == 2:
-            return (1, ranks)  # One pair
-
-        return (0, ranks)  # High card
+            return 4, ranks
+        return 0, ranks  # High card
 
     def _render_card(self, card: tuple[str, str]) -> list[str]:
         """Render a single card as ASCII art lines."""
@@ -157,13 +146,13 @@ Commands:
         self._player_hand = [self._draw_card() for _ in range(5)]
         self._wopr_hand = [self._draw_card() for _ in range(5)]
 
-    def _wopr_discard(self) -> None:
+    def _wopr_discard(self) -> int:
         """WOPR decides which cards to discard."""
         rank_idx, _ = self._evaluate_hand(self._wopr_hand)
 
         # Simple AI: keep pairs and high cards
         if rank_idx >= 3:  # Three of a kind or better
-            return  # Keep all
+            return 0  # Keep all
 
         ranks = [self._rank_value(c[0]) for c in self._wopr_hand]
         rank_counts = Counter(ranks)
@@ -175,23 +164,16 @@ Commands:
             sorted_ranks = sorted(set(ranks), reverse=True)[:2]
             keep_ranks = set(sorted_ranks)
 
-        # Discard and draw
-        new_hand = []
-        for card in self._wopr_hand:
-            if self._rank_value(card[0]) in keep_ranks:
-                new_hand.append(card)
-            else:
-                new_card = self._draw_card()
-                if new_card:
-                    new_hand.append(new_card)
-
-        self._wopr_hand = new_hand
+        replace = [i for i, card in enumerate(self._wopr_hand) if self._rank_value(card[0]) not in keep_ranks]
+        for index in replace:
+            self._wopr_hand[index] = self._draw_card()
+        return len(replace)
 
     async def play(self) -> dict[str, Any]:
         """Play poker."""
         await self.show_instructions()
 
-        while self._chips > self._ante:
+        while self._chips >= self._ante:
             # Ante up
             self._pot = self._ante * 2
             self._chips -= self._ante
@@ -202,38 +184,30 @@ Commands:
             await self.output("\nYOUR HAND:\n")
             await self.output(self._render_hand(self._player_hand, numbered=True) + "\n")
 
-            # Player discard phase
-            await self.output("\nDISCARD positions (e.g., 1,3,5) or KEEP all: ")
-            cmd = (await self._input()).strip().upper()
+            while True:
+                cmd = (await self.input("\nDISCARD 1-3 positions (e.g., 1,3,5), KEEP or FOLD: ")).strip().upper()
+                if cmd in {"QUIT", "Q"}:
+                    await self.output(f"\nYOU LEAVE WITH {self._chips} CHIPS\n")
+                    return {"result": GameResult.QUIT, "chips": self._chips}
+                if cmd in {"FOLD", "F", "KEEP", "K"}:
+                    break
+                positions = [p.strip() for p in cmd.removeprefix("DISCARD ").split(",")]
+                if (
+                    1 <= len(positions) <= 3
+                    and len(set(positions)) == len(positions)
+                    and set(positions) <= {"1", "2", "3", "4", "5"}
+                ):
+                    for pos in sorted(positions, reverse=True):
+                        self._player_hand[int(pos) - 1] = self._draw_card()
+                    await self.output(f"DREW {len(positions)} NEW CARDS\n")
+                    break
+                await self.output("INVALID DISCARD. CHOOSE UP TO THREE DIFFERENT CARDS OR KEEP.\n")
 
             if cmd in {"FOLD", "F"}:
                 await self.output("YOU FOLD. WOPR WINS POT.\n")
                 continue
 
-            if cmd in {"QUIT", "Q"}:
-                break
-
-            if cmd not in {"KEEP", "K", ""}:
-                try:
-                    positions = [int(p.strip()) - 1 for p in cmd.replace("DISCARD", "").split(",")]
-                    positions = [p for p in positions if 0 <= p < 5]
-
-                    for pos in sorted(positions, reverse=True):
-                        new_card = self._draw_card()
-                        if new_card:
-                            self._player_hand[pos] = new_card
-
-                    await self.output(f"DREW {len(positions)} NEW CARDS\n")
-                except:
-                    await self.output("KEEPING ALL CARDS\n")
-
-            await self.output("\nYOUR HAND:\n")
-            await self.output(self._render_hand(self._player_hand) + "\n")
-
-            # WOPR discard
-            old_wopr = len(self._wopr_hand)
-            self._wopr_discard()
-            discarded = old_wopr - len(self._wopr_hand) + (5 - len(self._wopr_hand))
+            discarded = self._wopr_discard()
             if discarded > 0:
                 await self.output(f"WOPR DISCARDS {discarded} CARDS\n")
             else:
@@ -261,9 +235,5 @@ Commands:
                 await self.output("TIE - SPLIT POT\n")
                 self._chips += self._pot // 2
 
-        if self._chips <= self._ante:
-            await self.output("\nNOT ENOUGH CHIPS TO CONTINUE\n")
-            return {"result": GameResult.LOSE, "chips": self._chips}
-
-        await self.output(f"\nYOU LEAVE WITH {self._chips} CHIPS\n")
-        return {"result": GameResult.QUIT, "chips": self._chips}
+        await self.output("\nNOT ENOUGH CHIPS TO CONTINUE\n")
+        return {"result": GameResult.LOSE, "chips": self._chips}

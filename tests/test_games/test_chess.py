@@ -51,30 +51,39 @@ async def test_chess_invalid_move():
     """Test invalid move handling."""
     io = MockIO([
         "invalid",  # Invalid move
-        "a2a5",     # Illegal pawn move
+        "a2-a5",    # Illegal pawn move
+        "E2--E4",   # Only one separator is allowed
+        "--",       # An analysis-only null move cannot pass a turn
+        "0000",
         "QUIT",
     ])
 
     game = ChessGame(io.output_callback, io.input_callback)
-    result = await game.play()
+    await game.play()
 
     output = io.get_output()
-    assert "ILLEGAL" in output
+    assert output.count("ILLEGAL MOVE") == 5
+    assert not game.position.move_stack
 
 
 @pytest.mark.skipif(not CHESS_AVAILABLE, reason="python-chess not installed")
 @pytest.mark.asyncio
-async def test_chess_valid_move():
+@pytest.mark.parametrize("command, expected", [
+    ("e2e4", "e2e4"), ("E2E4", "e2e4"), ("e2-e4", "e2e4"),
+    (" E2-E4 ", "e2e4"), ("Nf3", "g1f3"),
+])
+async def test_chess_valid_move(command, expected):
     """Test valid move."""
     io = MockIO([
-        "e2e4",  # Valid pawn move
+        command,
         "QUIT",
     ])
 
     game = ChessGame(io.output_callback, io.input_callback)
-    result = await game.play()
+    await game.play()
 
     output = io.get_output()
+    assert game.position.move_stack[0].uci() == expected
     assert "WOPR PLAYS" in output  # WOPR responded
 
 

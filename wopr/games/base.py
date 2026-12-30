@@ -100,8 +100,9 @@ class CardGame(BaseGame):
     SUITS: ClassVar[list[str]] = ["♠", "♥", "♦", "♣"]
     RANKS: ClassVar[list[str]] = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"]
 
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self, *args, rng=None, **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        self._rng = rng
         self._deck: list[tuple[str, str]] = []
         self._shuffle_deck()
 
@@ -109,7 +110,7 @@ class CardGame(BaseGame):
         """Create and shuffle a new deck."""
         import random
         self._deck = [(rank, suit) for suit in self.SUITS for rank in self.RANKS]
-        random.shuffle(self._deck)
+        (self._rng or random).shuffle(self._deck)
 
     def _draw_card(self) -> tuple[str, str] | None:
         """Draw a card from the deck."""
@@ -177,17 +178,14 @@ class CardGame(BaseGame):
             is_hidden = i in hidden_indices
             card_renders.append(self._render_card_art(card, hidden=is_hidden))
 
-        # Combine horizontally with spacing
+        # Seven cards plus gaps fit in 69 columns. Keep positions across rows.
         lines = []
-
-        # Position numbers if requested
-        if numbered:
-            num_line = "  ".join(f"    {i + 1}    " for i in range(len(hand)))
-            lines.append(num_line)
-
-        for row in range(5):
-            line = "  ".join(render[row] for render in card_renders)
-            lines.append(line)
+        for start in range(0, len(hand), 7):
+            group = card_renders[start:start + 7]
+            if numbered:
+                lines.append(" ".join(f"{start + i + 1:^9}" for i in range(len(group))))
+            for row in range(5):
+                lines.append(" ".join(render[row] for render in group))
 
         return "\n".join(lines)
 

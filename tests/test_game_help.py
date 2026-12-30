@@ -11,6 +11,7 @@ from wopr.app import InstructionsScreen, WOPRApp
 from wopr.config import WOPRConfig
 from wopr.game_help import GUIDES, HELP_HINT, RETURN_HINT
 from wopr.games import GAME_LIST
+from wopr.games.board import Checkers
 
 from .test_window import enter, running
 
@@ -18,10 +19,10 @@ MOVES = {
     "FALKEN'S MAZE": ("DOWN", "MOVES: 1"),
     "BLACK JACK": ("10", "BET: 10"),
     "GIN RUMMY": ("DRAW DISCARD", "DISCARD: [EMPTY]"),
-    "HEARTS": ("PLAY 1", "YOU PLAY:"),
+    "HEARTS": ("PASS 1,2,3", "YOU PASSED LEFT"),
     "BRIDGE": ("BID 2 HEARTS", "YOU BID 2"),
-    "CHECKERS": ("A3-B4", "WOPR PLAYS:"),
-    "CHESS": ("e2e4", "WOPR PLAYS:"),
+    "CHECKERS": ("A3B4", "WOPR PLAYS:"),
+    "CHESS": ("E2E4", "WOPR PLAYS:"),
     "POKER": ("KEEP", "*** SHOWDOWN ***"),
     "FIGHTER COMBAT": ("3", "TURN 2"),
     "GUERRILLA ENGAGEMENT": ("1", "MONTH 2"),
@@ -50,10 +51,6 @@ def move(session):
     command, expected = MOVES[name]
     if name == "FALKEN'S MAZE" and instance._can_move(2, 1):
         command = "RIGHT"
-    if name == "HEARTS":
-        suit = instance._trick[0][1][1] if instance._trick else None
-        card = instance._valid_plays(0, suit)[0]
-        command = f"PLAY {instance._sort_hand(instance._hands[0]).index(card) + 1}"
     return command, expected
 
 
@@ -95,9 +92,31 @@ async def test_window_help(screen, game):
         if game == "BRIDGE":
             assert window.lines[-1].startswith(("YOUR BID", "PLAY (card number)"))
             await window_help(window)
+        if game == "HEARTS":
+            await window_help(window)
+            instance = window.session.state.context.game_instance
+            suit = instance._trick[0][1][1] if instance._trick else None
+            card = instance._valid_plays(0, suit)[0]
+            number = instance._hands[0].index(card) + 1
+            assert "YOU PLAY:" in await enter(window, f"PLAY {number}")
+            assert len(instance._hands[0]) == 12
         if game == "BLACK JACK" and "(H)IT" in window.lines[-1]:
             await window_help(window)
             assert "BET (or Q to quit)" in await enter(window, "STAND")
+
+
+async def test_checkers_help_during_double_jump(screen, monkeypatch):
+    def setup(game):
+        game._board[5][0] = "r"  # A3
+        game._board[4][1] = "b"  # B4
+        game._board[2][3] = "b"  # D6
+
+    monkeypatch.setattr(Checkers, "_init_board", setup)
+    async with running(start_game="CHECKERS") as window:
+        assert "JUMP AGAIN FROM C5 (C5E7)" in await enter(window, "A3-C5")
+        await window_help(window)
+        result = await enter(window, "c5e7")
+        assert "YOU WIN!" in result and "WOPR PLAYS:" not in result
 
 
 async def test_confirmation_and_list(screen):

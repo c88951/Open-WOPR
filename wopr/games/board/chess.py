@@ -7,6 +7,7 @@ from time import monotonic
 from typing import Any, ClassVar
 
 from ..base import BaseGame, GameResult
+from .notation import coordinate_move
 
 try:
     import chess
@@ -24,9 +25,10 @@ class ChessGame(BaseGame):
     INSTRUCTIONS = """
 CHESS
 
-Enter moves in algebraic notation:
-  e2e4  - Move piece from e2 to e4
-  e7e8q - Pawn promotion (add piece letter)
+Enter the starting square, then the destination:
+  E2E4  - Move from E2 to E4 (E2-E4 also works)
+  Nf3   - Move a knight to f3
+  E7E8Q - Pawn promotion (add piece letter)
   O-O   - Kingside castle
   O-O-O - Queenside castle
 
@@ -222,10 +224,10 @@ Commands: QUIT, RESIGN, BOARD, HELP
             # Player's turn (White)
             if self._board.turn == chess.WHITE:
                 await self.output("YOUR MOVE: ")
-                move_str = await self._input()
+                move_str = (await self._input()).strip()
                 self.invalid_move = False
 
-                cmd = move_str.strip().upper()
+                cmd = move_str.upper()
                 if cmd in {"QUIT", "Q"}:
                     return {"result": GameResult.QUIT}
                 if cmd == "RESIGN":
@@ -244,15 +246,15 @@ Commands: QUIT, RESIGN, BOARD, HELP
                         move = self._board.parse_san("O-O")
                     elif cmd in {"O-O-O", "0-0-0"}:
                         move = self._board.parse_san("O-O-O")
+                    elif coordinates := coordinate_move(move_str, promotion=True):
+                        move = self._board.parse_uci(coordinates)
                     else:
-                        # Try UCI notation first, then SAN
-                        try:
-                            move = chess.Move.from_uci(move_str.lower())
-                            if move not in self._board.legal_moves:
-                                raise ValueError()
-                        except ValueError:
-                            move = self._board.parse_san(move_str)
+                        # Preserve letter case for algebraic notation such as Nf3.
+                        move = self._board.parse_san(move_str)
 
+                    # The notation parser accepts a null move for analysis.
+                    if not self._board.is_legal(move):
+                        raise ValueError("Illegal move")
                     self._board.push(move)
                 except ValueError:
                     self.invalid_move = True
@@ -268,7 +270,7 @@ Commands: QUIT, RESIGN, BOARD, HELP
                 move = await asyncio.to_thread(self._get_wopr_move)
                 if move:
                     self._board.push(move)
-                    await self.output(f"WOPR PLAYS: {move.uci()}\n")
+                    await self.output(f"WOPR PLAYS: {move.uci().upper()}\n")
                 else:
                     await self.output("WOPR CANNOT MOVE\n")
                     break

@@ -6,10 +6,11 @@ from collections import deque
 
 import pygame as pg
 
-from .config import APP_TITLE
+from .config import APP_TITLE, ASSETS_DIR
 from .core.state import GameState
 from .display import AMBER, FAINT, GLASS, MINT, RULE, SIZE, Display
-from .game_help import HELP_HINT
+from .game_help import HELP_HINT, MENU_HINT
+from .navigation import MAIN_PROMPT, MENUS, back_command, matches
 from .session import Session
 
 
@@ -19,6 +20,8 @@ class Window:
         self.entry = ""
         self.queued = None
         self.pending = None
+        self._shown_prompt = None
+        self._pressed = None
         self.offset = 0
         self.plot = None
         self.boards = {}
@@ -40,6 +43,9 @@ class Window:
         else:
             self.screen = pg.display.set_mode(self.window_size, pg.RESIZABLE)
         self.fullscreen = fullscreen
+        self.display.fullscreen = fullscreen
+        self.display.hovered = None
+        self._pressed = None
         self.dirty = True
 
     def set_plot(self, plot):
@@ -89,13 +95,13 @@ class Window:
             self.pending = None
             self.dirty = True
 
-    def submit(self):
-        line = self.entry.strip()
+    def submit(self, command=None):
+        line = self.entry.strip() if command is None else command
         if self.pending is None:
             # A quick reply to a question can arrive during its trailing delay.
             # Never queue commands during a game or launch confirmation.
             if not line or self.queued is not None or self.session.state.state not in (
-                GameState.GREETING, GameState.GAME_LIST, GameState.WISDOM
+                GameState.GREETING, *MENUS, GameState.WISDOM
             ):
                 return
             self.queued = line
@@ -103,8 +109,15 @@ class Window:
             return
         else:
             self.pending.set_result(line)
-        self.entry = ""
-        if self.session.active_help or (line.upper() == "HELP" and self.session.state.state == GameState.PLAYING):
+        # A clicked guide or demo leaves any draft at the suspended prompt.
+        preserve = (command in ("HELP", "DEMO") and self.session.state.state == GameState.PLAYING) or (
+            command == "" and (self.session.active_help or self.session.demo)
+        )
+        if not preserve:
+            self.entry = ""
+        if self.session.showing_specs or self.session.status or self.session.active_help or self.session.demo or (
+            line.upper() in ("HELP", "DEMO") and self.session.state.state == GameState.PLAYING
+        ):
             # Keep the map/list and scroll position exactly as they were.
             return
         self.offset = 0
@@ -113,13 +126,79 @@ class Window:
         if self.session.audio:
             self.session.audio.play("terminal_beep")
 
+    def _control_at(self, pos):
+        """Undo the exact scaling and letterboxing used by present()."""
+        frame = self.display.screen.get_rect().fit(self.screen.get_rect())
+        if not frame.collidepoint(pos):
+            return None
+        x = (pos[0] - frame.left) * SIZE[0] // frame.width
+        y = (pos[1] - frame.top) * SIZE[1] // frame.height
+        return next((key for key, rect in self.display.controls.items() if rect.collidepoint(x, y)), None)
+
+    def _activate(self, key):
+        if key == "exit":
+            return False
+        if key == "fullscreen":
+            self.set_mode(not self.fullscreen)
+        elif self.session.demo:
+            self._demo_key({"step": "enter", "hold": "space", "back": "escape"}.get(key, ""))
+        elif key == "live":
+            self.offset = 0
+        elif key in {"up", "down"}:
+            self.scroll(12 if key == "up" else -12)
+        elif key == "back":
+            if self.offset and not (self.session.active_help or self.session.showing_specs or self.session.status):
+                self.offset = 0
+            elif self.pending is not None and not self.pending.done():
+                command = back_command(self.session, self.lines[-1])
+                if command is not None:
+                    self.submit(command)
+                elif self.fullscreen:
+                    self.set_mode(False)
+                else:
+                    self.entry = ""
+            elif self.fullscreen:
+                self.set_mode(False)
+        elif key == "tab":
+            if self.session.typing_ahead or (self.pending is not None and not self.pending.done()):
+                choices = matches(self.session, self.lines[-1], self.entry)
+                if len(choices) == 1:
+                    self.entry = choices[0]
+        elif self.pending is not None and self.pending is self._shown_prompt:
+            self.submit("" if key == "return" else key.replace("_", " ").upper())
+        return True
+
+    def _demo_key(self, key):
+        if self.session.demo.control(key):
+            self.submit("")
+
     def event(self, event):
         """Return False on an explicit request to close this window."""
         if event.type == pg.QUIT:
             return False
+        if event.type in (pg.WINDOWLEAVE, pg.WINDOWFOCUSLOST, pg.WINDOWRESIZED):
+            self.display.hovered = None
+            self._pressed = None
+            self.dirty = True
+        if event.type in (pg.MOUSEMOTION, pg.MOUSEBUTTONDOWN, pg.MOUSEBUTTONUP):
+            key = self._control_at(event.pos)
+            if key != self.display.hovered:
+                self.display.hovered = key
+                self.dirty = True
+            if event.type == pg.MOUSEMOTION or event.button != 1:
+                return True
+            if event.type == pg.MOUSEBUTTONDOWN:
+                self._pressed = (key, self._shown_prompt)
+                return True
+            pressed, self._pressed = self._pressed, None
+            if key and pressed == (key, self._shown_prompt) and self.pending is self._shown_prompt:
+                self.dirty = True
+                return self._activate(key)
+            return True
         if event.type in (pg.KEYDOWN, pg.WINDOWRESIZED, pg.WINDOWEXPOSED, pg.MOUSEWHEEL):
             self.dirty = True
-        if self.session.active_help and event.type == pg.MOUSEWHEEL:
+        overlay = self.session.active_help or self.session.showing_specs or self.session.status or self.session.demo
+        if overlay and event.type == pg.MOUSEWHEEL:
             return True
         if event.type == pg.WINDOWRESIZED and not self.fullscreen:
             self.window_size = self.screen.get_size()
@@ -130,25 +209,34 @@ class Window:
         key = event.key
         modifier = event.mod & (pg.KMOD_CTRL | pg.KMOD_GUI)
         if modifier and key in (pg.K_q, pg.K_c):
-            return False
+            return self._activate("exit")
         if key == pg.K_F11 or (key == pg.K_RETURN and event.mod & pg.KMOD_ALT):
-            self.set_mode(not self.fullscreen)
-        elif key == pg.K_ESCAPE and self.fullscreen:
-            self.set_mode(False)
-        elif key in (pg.K_RETURN, pg.K_KP_ENTER):
-            self.submit()
-        elif self.session.active_help:
+            return self._activate("fullscreen")
+        elif self.session.demo:
+            if not getattr(event, "repeat", False):
+                controls = {pg.K_ESCAPE: "escape", pg.K_SPACE: "space", pg.K_RETURN: "enter",
+                            pg.K_KP_ENTER: "enter", pg.K_TAB: "tab", pg.K_BACKSPACE: "backspace"}
+                self._demo_key(controls.get(key, event.unicode))
             return True
+        elif key == pg.K_ESCAPE:
+            if not getattr(event, "repeat", False):
+                return self._activate("back")
+        elif key in (pg.K_RETURN, pg.K_KP_ENTER):
+            self.submit("" if overlay else None)
+        elif overlay:
+            return True
+        elif key == pg.K_TAB:
+            return self._activate("tab")
         elif key == pg.K_PAGEUP:
-            self.scroll(12)
+            return self._activate("up")
         elif key == pg.K_PAGEDOWN:
-            self.scroll(-12)
+            return self._activate("down")
         elif key == pg.K_END:
-            self.offset = 0
+            return self._activate("live")
         elif not self.on_title:
             if key == pg.K_BACKSPACE:
                 self.entry = self.entry[:-1]
-            elif key == pg.K_ESCAPE or (key == pg.K_u and modifier):
+            elif key == pg.K_u and modifier:
                 self.entry = ""
             elif not modifier and event.unicode.isprintable() and len(self.entry) < 128:
                 self.entry += event.unicode
@@ -160,6 +248,18 @@ class Window:
 
     def render(self, now):
         view = self.display
+        self._shown_prompt = self.pending
+        if self.session.demo:
+            self.session.demo.tick()
+            view.draw_demo(self.session.demo)
+            return view.finish()
+        if self.session.status:
+            self.session.status.tick(now)
+            view.draw_system_status(self.session.status)
+            return view.finish()
+        if self.session.showing_specs:
+            view.draw_system_specs()
+            return view.finish()
         if self.session.active_help:
             view.draw_help(self.session.state.context.current_game, self.session.active_help, self.lines[-1])
             return view.finish()
@@ -174,6 +274,13 @@ class Window:
             return view.finish()
 
         state = self.session.state.state
+        waiting = self.pending is not None and not self.pending.done()
+        navigation = self.session.typing_ahead or (waiting and state in (
+            GameState.LOGIN, GameState.PLAYING, *MENUS, GameState.WISDOM
+        ))
+        choices = matches(self.session, self.lines[-1], self.entry) if navigation else ()
+        main = (waiting and state == GameState.MAIN_MENU and self.lines[-1] == MAIN_PROMPT
+                and not self.offset and not self.session.offering_chess)
         game = self.session.state.context.current_game
         instance = self.session.state.context.game_instance
         chess = game == "CHESS" and instance and instance.position and not self.offset
@@ -209,36 +316,51 @@ class Window:
         line_height = size + (1 if size <= 15 else 4)
         top, bottom = (584 if chart else 76), 685
         rows = (bottom - top) // line_height
-        visible = [] if chess else lines[max(0, end - rows):end]
+        visible = [] if chess or main else lines[max(0, end - rows):end]
         y = top + line_height // 2
         for line in visible:
             if line:
-                image = font.render(line, True, view.ink)
+                selected = state == GameState.GAME_LIST and line.lstrip().partition(". ")[2] in choices
+                image = font.render(line, True, AMBER if selected else view.ink)
                 if image.get_width() > 1170:
                     image = pg.transform.smoothscale(image, (1170, image.get_height()))
                 view.screen.blit(image, (56, y - image.get_height() // 2))
             y += line_height
         pg.draw.line(view.screen, RULE, (40, 694), (1240, 694))
-        if self.pending is not None or self.entry:
-            text = "> " + self.entry[-75:]
+        if self.pending is not None or self.entry or self.session.typing_ahead:
+            text = "> " + self.entry[-48 if navigation else -75:]
             view.label(text, 56, 723, AMBER, 23)
+            x = 56 + view.font(23).size(text)[0]
+            suffix = ""
+            if len(choices) == 1 and choices[0].startswith(self.entry.upper()):
+                suffix = choices[0][len(self.entry):]
+                if suffix:
+                    view.label(suffix, x, 723, FAINT, 23)
             if int(now * 2) % 2 == 0:
-                x = 59 + view.font(23).size(text)[0]
                 pg.draw.rect(view.screen, AMBER, (x, 712, 12, 23))
+                if suffix:
+                    view.label(suffix[0], x, 723, GLASS, 23)
         else:
             view.label("RECEIVING " + "." * (1 + int(now * 4) % 3), 56, 723, FAINT, 16)
         if self.offset:
-            hint = f"SCROLLBACK   {self.offset} LINES     END  LIVE"
-        elif self.plot:
-            hint = "LIST    TARGET <NAME>    MAP    LAUNCH    ABORT"
-        elif state == GameState.LOGIN:
-            hint = "LOGON    /    HELP FOR SYSTEM DOCUMENTATION"
-        elif state == GameState.GAME_LIST:
-            hint = "LIST  GAMES     HELP  COMMANDS     QUIT  DISCONNECT"
-        else:
-            hint = "PGUP / PGDN  SCROLL     END  LIVE"
-        waiting_in_game = state == GameState.PLAYING and self.pending is not None
-        view.footer(hint, action=HELP_HINT if waiting_in_game else None)
+            view.label(f"SCROLLBACK   {self.offset} LINES", 810, 723, AMBER, 16, "right")
+        elif self.plot and not self.entry and waiting:
+            view.label("LIST    TARGET <NAME>    MAP    LAUNCH    ABORT", 810, 723, FAINT, 15, "right")
+        actions = ()
+        if waiting:
+            if state == GameState.PLAYING:
+                actions = (("help", HELP_HINT), ("menu", MENU_HINT), ("demo", "DEMO"))
+            elif state == GameState.LOGIN:
+                actions = (("help", "HELP  SYSTEM DOCUMENTATION"),)
+            elif state in (*MENUS, GameState.WISDOM):
+                actions = (("menu", MENU_HINT),)
+                if not main and not self.session.offering_chess:
+                    actions += (("help", "HELP  COMMANDS"),)
+        view.footer(actions=actions, scroll=True)
+        if main:
+            view.draw_main_menu(choices)
+        if navigation:
+            view.navigation(choices)
         return view.finish()
 
     def present(self, now):
@@ -263,6 +385,8 @@ class Window:
                         return
                 now = clock()
                 interval = 1 / 20 if self.on_title else .2
+                if self.session.status and self.session.status.animate:
+                    interval = .125
                 if self.dirty or now - previous >= interval:
                     self.present(now)
                     previous = now
@@ -282,6 +406,9 @@ def run_app(**options):
             raise RuntimeError("No desktop display available")
         pg.font.init()
         pg.display.set_caption(APP_TITLE)
+        # Set the runtime icon before SDL creates the first window.
+        with contextlib.suppress(OSError, pg.error):
+            pg.display.set_icon(pg.image.load(ASSETS_DIR / "wopr.png"))
         pg.key.set_repeat(400, 45)
         window = Window(**options)
         asyncio.run(window.run())
